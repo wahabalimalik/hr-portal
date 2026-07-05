@@ -1,0 +1,55 @@
+# =============================================================================
+# HR Portal — repository-wide gitignore
+# =============================================================================
+
+# OS / editor cruft ---------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Env files (never commit real secrets) -------------------------------------
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Python / FastAPI ----------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+.env-*/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.log
+
+# Node / Next.js ------------------------------------------------------------
+node_modules/
+.next/
+out/
+.pnp/
+.pnp.*
+.yarn/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+.eslintcache
+
+# Local artifacts -----------------------------------------------------------
+uploads/
+tmp/
+*.sqlite
+*.sqlite3
