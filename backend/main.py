@@ -89,6 +89,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -717,30 +718,66 @@ async def create_employee(
         if not data.get(field):
             raise HTTPException(status_code=400, detail=f"{field} is required")
 
-    existing = db.query(Employee).filter(
-        or_(Employee.email == data["email"], Employee.employee_code == data["employee_code"])
-    ).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="Employee code or email already exists")
+    email = data["email"].strip().lower()
+    employee_code = data["employee_code"].strip().upper()
+
+    # Duplicates can live in either table (an employee may be soft-deleted /
+    # `terminated` but its `users` row still hogs the unique email / code).
+    # Check both so we return a friendly 409 instead of a low-level
+    # IntegrityError on commit.
+    existing_emp = (
+        db.query(Employee)
+        .filter(or_(Employee.email == email, Employee.employee_code == employee_code))
+        .first()
+    )
+    existing_user = (
+        db.query(User)
+        .filter(or_(User.email == email, User.employee_code == employee_code))
+        .first()
+    )
+    if existing_emp or existing_user:
+        which = []
+        if (existing_emp and existing_emp.email == email) or (
+            existing_user and existing_user.email == email
+        ):
+            which.append("email")
+        if (existing_emp and existing_emp.employee_code == employee_code) or (
+            existing_user and existing_user.employee_code == employee_code
+        ):
+            which.append("employee_code")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Duplicate {' and '.join(which)}: an employee with this "
+                   f"{' / '.join(which)} already exists.",
+        )
+
+    # Reject references we can't satisfy so we don't hit the DB FK check
+    # with an opaque message.
+    department_id = data.get("department_id") or None
+    if department_id and not db.query(Department).filter(Department.id == department_id).first():
+        raise HTTPException(status_code=400, detail=f"Department '{department_id}' does not exist")
+    manager_id = data.get("manager_id") or None
+    if manager_id and not db.query(Employee).filter(Employee.id == manager_id).first():
+        raise HTTPException(status_code=400, detail=f"Manager '{manager_id}' does not exist")
 
     emp = Employee(
         id=generate_id("emp_"),
-        employee_code=data["employee_code"].upper(),
+        employee_code=employee_code,
         first_name=data["first_name"],
         last_name=data["last_name"],
-        email=data["email"].lower(),
-        phone=data.get("phone"),
-        job_title=data.get("job_title"),
-        department_id=data.get("department_id") or None,
-        manager_id=data.get("manager_id") or None,
+        email=email,
+        phone=data.get("phone") or None,
+        job_title=data.get("job_title") or None,
+        department_id=department_id,
+        manager_id=manager_id,
         hire_date=_parse_date(data.get("hire_date")),
         contract_type=data.get("contract_type") or "full_time",
         status=data.get("status") or "active",
-        salary=data.get("salary"),
+        salary=data.get("salary") or None,
         currency=data.get("currency") or "USD",
-        address=data.get("address"),
+        address=data.get("address") or None,
         date_of_birth=_parse_date(data.get("date_of_birth")),
-        nationality=data.get("nationality"),
+        nationality=data.get("nationality") or None,
     )
 
     # Also create a matching User row so the employee can log in.
@@ -756,9 +793,31 @@ async def create_employee(
     )
     emp.user_id = user.id
 
-    db.add_all([user, emp])
-    db.commit()
-    db.refresh(emp)
+    # There is no ORM-level ``relationship()`` between ``User`` and
+    # ``Employee`` (only a schema-level ``ForeignKey``), so SQLAlchemy's
+    # unit-of-work doesn't necessarily emit the two INSERTs in FK order.
+    # Force the user row to land first via an explicit flush; otherwise
+    # the ``employees_user_id_fkey`` constraint can fail even though we
+    # set ``emp.user_id`` correctly.
+    try:
+        db.add(user)
+        db.flush()
+        db.add(emp)
+        db.commit()
+        db.refresh(emp)
+    except IntegrityError as exc:
+        db.rollback()
+        logger.exception("IntegrityError creating employee: %s", exc)
+        # ``exc.orig`` carries the psycopg2 message which is the actionable
+        # bit (missing FK, unique violation, etc.).
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not create employee: {getattr(exc, 'orig', exc)}",
+        ) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Unexpected error creating employee: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {"success": True, "employee": _serialize_employee(emp)}
 
 
@@ -772,6 +831,16 @@ async def update_employee(
     emp = db.query(Employee).filter(Employee.id == emp_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
+
+    # Same FK sanity checks as create so we never hit the DB with a bad ref.
+    if "department_id" in data:
+        dep_id = data.get("department_id") or None
+        if dep_id and not db.query(Department).filter(Department.id == dep_id).first():
+            raise HTTPException(status_code=400, detail=f"Department '{dep_id}' does not exist")
+    if "manager_id" in data:
+        mgr_id = data.get("manager_id") or None
+        if mgr_id and mgr_id != emp.id and not db.query(Employee).filter(Employee.id == mgr_id).first():
+            raise HTTPException(status_code=400, detail=f"Manager '{mgr_id}' does not exist")
 
     for field in (
         "first_name",
@@ -788,14 +857,23 @@ async def update_employee(
         "nationality",
     ):
         if field in data:
-            setattr(emp, field, data[field])
+            value = data[field]
+            setattr(emp, field, value if value != "" else None)
     if "hire_date" in data:
         emp.hire_date = _parse_date(data["hire_date"])
     if "date_of_birth" in data:
         emp.date_of_birth = _parse_date(data["date_of_birth"])
     emp.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(emp)
+    try:
+        db.commit()
+        db.refresh(emp)
+    except IntegrityError as exc:
+        db.rollback()
+        logger.exception("IntegrityError updating employee: %s", exc)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not update employee: {getattr(exc, 'orig', exc)}",
+        ) from exc
     return {"success": True, "employee": _serialize_employee(emp)}
 
 
@@ -999,6 +1077,23 @@ async def list_leave_requests(
         "limit": limit,
         "offset": offset,
     }
+
+
+@app.get("/api/leaves/requests/{lr_id}")
+async def get_leave_request(
+    lr_id: str,
+    current: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    lr = db.query(LeaveRequest).filter(LeaveRequest.id == lr_id).first()
+    if not lr:
+        raise HTTPException(status_code=404, detail="Leave request not found")
+    # Employees can only see their own.
+    if current.role == "employee":
+        emp = _employee_for_user(db, current)
+        if not emp or lr.employee_id != emp.id:
+            raise HTTPException(status_code=403, detail="Not allowed")
+    return {"leave_request": _serialize_leave_request(lr)}
 
 
 @app.post("/api/leaves/requests")
@@ -1341,6 +1436,36 @@ async def create_announcement(
         author_id=admin.id,
     )
     db.add(a)
+    db.commit()
+    db.refresh(a)
+    return {"success": True, "announcement": _serialize_announcement(a)}
+
+
+@app.get("/api/announcements/{ann_id}")
+async def get_announcement(
+    ann_id: str,
+    _current: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    a = db.query(Announcement).filter(Announcement.id == ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Announcement not found")
+    return {"announcement": _serialize_announcement(a)}
+
+
+@app.patch("/api/announcements/{ann_id}")
+async def update_announcement(
+    ann_id: str,
+    data: dict = Body(...),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    a = db.query(Announcement).filter(Announcement.id == ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Announcement not found")
+    for field in ("title_en", "title_ar", "body_en", "body_ar", "audience"):
+        if field in data:
+            setattr(a, field, data[field])
     db.commit()
     db.refresh(a)
     return {"success": True, "announcement": _serialize_announcement(a)}

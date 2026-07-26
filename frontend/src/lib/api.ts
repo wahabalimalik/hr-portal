@@ -445,6 +445,11 @@ export const api = {
     }>(`/api/leaves/requests?${qs.toString()}`);
   },
 
+  getLeaveRequest: (id: string) =>
+    fetchWithErrorHandling<{ leave_request: LeaveRequest }>(
+      `/api/leaves/requests/${id}`,
+    ),
+
   createLeaveRequest: (data: {
     leave_type_id: string;
     from_date: string;
@@ -541,10 +546,21 @@ export const api = {
       `/api/announcements?limit=${limit}`,
     ),
 
+  getAnnouncement: (id: string) =>
+    fetchWithErrorHandling<{ announcement: Announcement }>(
+      `/api/announcements/${id}`,
+    ),
+
   createAnnouncement: (data: Partial<Announcement>) =>
     fetchWithErrorHandling<{ success: boolean; announcement: Announcement }>(
       '/api/announcements',
       { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  updateAnnouncement: (id: string, data: Partial<Announcement>) =>
+    fetchWithErrorHandling<{ success: boolean; announcement: Announcement }>(
+      `/api/announcements/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
     ),
 
   deleteAnnouncement: (id: string) =>
