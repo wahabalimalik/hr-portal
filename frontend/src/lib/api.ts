@@ -82,10 +82,15 @@ export interface HRUser {
   employee_code: string;
   role: string;
   profile_image?: string;
+  is_active?: boolean;
+  is_activated?: boolean;
+  is_superuser?: boolean;
 }
 
 export interface Employee {
   id: string;
+  user_id?: string | null;
+  has_user?: boolean;
   employee_code: string;
   first_name: string;
   last_name: string;
@@ -106,6 +111,23 @@ export interface Employee {
   address?: string | null;
 }
 
+export interface AccessGroup {
+  id: string;
+  name: string;
+  description?: string;
+  user_ids: string[];
+  menu_keys: string[];
+  users?: HRUser[];
+  user_count?: number;
+  menu_count?: number;
+  created_at?: string | null;
+}
+
+export interface MenuDefinition {
+  key: string;
+  label: string;
+}
+
 export interface Department {
   id: string;
   name_en: string;
@@ -121,6 +143,107 @@ export interface LeaveType {
   default_days_per_year: number;
   is_paid: boolean;
   color: string;
+  duration_type?: string;
+  count_as?: string;
+  requires_allocation?: boolean;
+  allow_employee_allocation_request?: boolean;
+  request_approval?: string;
+  allocation_approval?: string;
+  allow_negative?: boolean;
+  negative_cap?: number;
+  require_supporting_document?: boolean;
+  ignore_public_holidays?: boolean;
+  hide_on_dashboard?: boolean;
+  eligible_for_accrual_rate?: boolean;
+  is_active?: boolean;
+}
+
+export interface AccrualMilestone {
+  id?: string;
+  plan_id?: string;
+  name?: string;
+  sequence?: number;
+  milestone_start?: string;
+  after_value?: number;
+  after_unit?: string;
+  accrual_amount: number;
+  frequency: string;
+  frequency_day?: number | null;
+  frequency_day_2?: number | null;
+  frequency_month?: number | null;
+  frequency_month_2?: number | null;
+  yearly_cap?: number | null;
+  balance_cap?: number | null;
+  carry_over_policy?: string;
+  carry_over_limit?: number | null;
+  carry_over_validity_value?: number | null;
+  carry_over_validity_unit?: string | null;
+}
+
+export interface AccrualPlan {
+  id: string;
+  name: string;
+  description?: string;
+  accrued_gain_time: string;
+  based_on_worked_time: boolean;
+  carry_over_time: string;
+  carry_over_month?: number | null;
+  carry_over_day?: number | null;
+  is_active: boolean;
+  milestones: AccrualMilestone[];
+  milestone_count?: number;
+}
+
+/** Odoo-style allocation workflow: draft → confirm → validate | refuse | cancel */
+export type AllocationStatus = 'draft' | 'confirm' | 'validate' | 'refuse' | 'cancel' | string;
+
+export interface LeaveAllocation {
+  id: string;
+  name: string;
+  employee_id: string;
+  employee_name?: string;
+  leave_type_id: string;
+  leave_type_name?: string;
+  allocation_type: 'regular' | 'accrual' | string;
+  accrual_plan_id?: string | null;
+  accrual_plan_name?: string | null;
+  number_of_days: number;
+  start_date: string;
+  end_date?: string | null;
+  status: AllocationStatus;
+  notes?: string;
+  last_accrual_date?: string | null;
+  accrued_this_year?: number;
+  approval_stage?: string | null;
+  first_approver_id?: string | null;
+  second_approver_id?: string | null;
+  allocation_approval?: string;
+}
+
+export interface LeaveBalance {
+  id?: string;
+  employee_id?: string;
+  employee_name?: string;
+  leave_type_id: string;
+  leave_type_name: string;
+  year?: number;
+  entitled: number;
+  allocated?: number;
+  accrued?: number;
+  carried_over?: number;
+  taken: number;
+  remaining: number;
+}
+
+export interface PublicHoliday {
+  id: string;
+  name_en: string;
+  name_ar?: string | null;
+  date: string;
+  company_id?: string | null;
+  company_name?: string | null;
+  is_active: boolean;
+  created_at?: string | null;
 }
 
 export interface LeaveRequest {
@@ -132,10 +255,21 @@ export interface LeaveRequest {
   from_date: string;
   to_date: string;
   days: number;
+  duration_type?: string;
+  half_day_period?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
   reason?: string | null;
+  document_id?: string | null;
+  document?: EmployeeDocument | null;
   status: 'pending' | 'approved' | 'rejected' | 'cancelled' | string;
   approver_id?: string | null;
   approver_note?: string | null;
+  approval_stage?: string | null;
+  first_approver_id?: string | null;
+  second_approver_id?: string | null;
+  request_approval?: string;
+  can_approve?: boolean;
   submitted_at?: string | null;
   decided_at?: string | null;
 }
@@ -228,14 +362,129 @@ export const api = {
 
   getCompany: () =>
     fetchWithErrorHandling<{
-      id: number | null;
+      id: string | number | null;
       name: string;
       logo_url: string | null;
       logo: string | null;
       email?: string;
       phone?: string;
       website?: string;
+      address?: string;
     }>('/api/company'),
+
+  updateCompany: (data: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    website?: string;
+    address?: string;
+    logo_url?: string | null;
+  }) =>
+    fetchWithErrorHandling<{
+      success: boolean;
+      company: {
+        id: string | number | null;
+        name: string;
+        logo_url: string | null;
+        logo: string | null;
+        email?: string;
+        phone?: string;
+        website?: string;
+        address?: string;
+      };
+    }>('/api/company', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  getMyMenus: () =>
+    fetchWithErrorHandling<{
+      menus: string[];
+      is_superuser: boolean;
+      available_menus: MenuDefinition[];
+    }>('/api/auth/menus'),
+
+  listMenus: () =>
+    fetchWithErrorHandling<{ menus: MenuDefinition[] }>('/api/menus'),
+
+  listUsers: (search?: string) => {
+    const qs = new URLSearchParams();
+    if (search) qs.set('search', search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchWithErrorHandling<{ users: HRUser[]; total: number }>(
+      `/api/users${suffix}`,
+    );
+  },
+
+  listAvailableEmployees: () =>
+    fetchWithErrorHandling<{ employees: Employee[] }>(
+      '/api/users/available-employees',
+    ),
+
+  createUser: (data: {
+    employee_id: string;
+    role?: string;
+    is_superuser?: boolean;
+  }) =>
+    fetchWithErrorHandling<{ success: boolean; user: HRUser }>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateUser: (
+    id: string,
+    data: Partial<{
+      role: string;
+      is_active: boolean;
+      is_superuser: boolean;
+      name: string;
+    }>,
+  ) =>
+    fetchWithErrorHandling<{ success: boolean; user: HRUser }>(
+      `/api/users/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  listAccessGroups: () =>
+    fetchWithErrorHandling<{ access_groups: AccessGroup[] }>(
+      '/api/access-groups',
+    ),
+
+  getAccessGroup: (id: string) =>
+    fetchWithErrorHandling<{ access_group: AccessGroup }>(
+      `/api/access-groups/${id}`,
+    ),
+
+  createAccessGroup: (data: {
+    name: string;
+    description?: string;
+    user_ids?: string[];
+    menu_keys?: string[];
+  }) =>
+    fetchWithErrorHandling<{ success: boolean; access_group: AccessGroup }>(
+      '/api/access-groups',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  updateAccessGroup: (
+    id: string,
+    data: Partial<{
+      name: string;
+      description: string;
+      user_ids: string[];
+      menu_keys: string[];
+    }>,
+  ) =>
+    fetchWithErrorHandling<{ success: boolean; access_group: AccessGroup }>(
+      `/api/access-groups/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  deleteAccessGroup: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; message: string }>(
+      `/api/access-groups/${id}`,
+      { method: 'DELETE' },
+    ),
 
   // Auth
   login: (email: string, password: string) =>
@@ -423,14 +672,173 @@ export const api = {
   },
 
   // Leaves
-  listLeaveTypes: () =>
-    fetchWithErrorHandling<{ leave_types: LeaveType[] }>('/api/leaves/types'),
+  listPublicHolidays: (params: { year?: number; company_id?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.year != null) qs.set('year', String(params.year));
+    if (params.company_id) qs.set('company_id', params.company_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchWithErrorHandling<{ public_holidays: PublicHoliday[] }>(
+      `/api/leaves/public-holidays${suffix}`,
+    );
+  },
+
+  createPublicHoliday: (data: Partial<PublicHoliday>) =>
+    fetchWithErrorHandling<{ success: boolean; public_holiday: PublicHoliday }>(
+      '/api/leaves/public-holidays',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  updatePublicHoliday: (id: string, data: Partial<PublicHoliday>) =>
+    fetchWithErrorHandling<{ success: boolean; public_holiday: PublicHoliday }>(
+      `/api/leaves/public-holidays/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  deletePublicHoliday: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; message: string }>(
+      `/api/leaves/public-holidays/${id}`,
+      { method: 'DELETE' },
+    ),
+
+  listLeaveTypes: (activeOnly = false) =>
+    fetchWithErrorHandling<{ leave_types: LeaveType[] }>(
+      `/api/leaves/types${activeOnly ? '?active_only=true' : ''}`,
+    ),
 
   createLeaveType: (data: Partial<LeaveType>) =>
     fetchWithErrorHandling<{ success: boolean; leave_type: LeaveType }>(
       '/api/leaves/types',
       { method: 'POST', body: JSON.stringify(data) },
     ),
+
+  updateLeaveType: (id: string, data: Partial<LeaveType>) =>
+    fetchWithErrorHandling<{ success: boolean; leave_type: LeaveType }>(
+      `/api/leaves/types/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  listAccrualPlans: () =>
+    fetchWithErrorHandling<{ accrual_plans: AccrualPlan[] }>(
+      '/api/leaves/accrual-plans',
+    ),
+
+  getAccrualPlan: (id: string) =>
+    fetchWithErrorHandling<{ accrual_plan: AccrualPlan }>(
+      `/api/leaves/accrual-plans/${id}`,
+    ),
+
+  createAccrualPlan: (data: Partial<AccrualPlan> & { milestones?: AccrualMilestone[] }) =>
+    fetchWithErrorHandling<{ success: boolean; accrual_plan: AccrualPlan }>(
+      '/api/leaves/accrual-plans',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  updateAccrualPlan: (
+    id: string,
+    data: Partial<AccrualPlan> & { milestones?: AccrualMilestone[] },
+  ) =>
+    fetchWithErrorHandling<{ success: boolean; accrual_plan: AccrualPlan }>(
+      `/api/leaves/accrual-plans/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  deleteAccrualPlan: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; message: string }>(
+      `/api/leaves/accrual-plans/${id}`,
+      { method: 'DELETE' },
+    ),
+
+  listAllocations: (params: { status?: string; employee_id?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.employee_id) qs.set('employee_id', params.employee_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchWithErrorHandling<{ allocations: LeaveAllocation[] }>(
+      `/api/leaves/allocations${suffix}`,
+    );
+  },
+
+  getAllocation: (id: string) =>
+    fetchWithErrorHandling<{ allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}`,
+    ),
+
+  createAllocation: (data: Partial<LeaveAllocation>) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      '/api/leaves/allocations',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  requestAllocation: (data: {
+    leave_type_id: string;
+    allocation_type: 'regular' | 'accrual' | string;
+    accrual_plan_id?: string;
+    number_of_days?: number;
+    start_date?: string;
+    end_date?: string;
+    name?: string;
+    notes?: string;
+  }) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      '/api/leaves/allocations/request',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  updateAllocation: (id: string, data: Partial<LeaveAllocation>) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  confirmAllocation: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}/confirm`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  approveAllocation: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}/approve`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  refuseAllocation: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}/refuse`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  cancelAllocation: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}/cancel`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  resetAllocationToDraft: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; allocation: LeaveAllocation }>(
+      `/api/leaves/allocations/${id}/draft`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  runAccruals: (asOf?: string) =>
+    fetchWithErrorHandling<{
+      success: boolean;
+      as_of: string;
+      allocations_processed: number;
+      total_posted: number;
+    }>('/api/leaves/accruals/run', {
+      method: 'POST',
+      body: JSON.stringify(asOf ? { as_of: asOf } : {}),
+    }),
+
+  runCarryOver: (fromYear: number, toYear: number) =>
+    fetchWithErrorHandling<{
+      success: boolean;
+      total_carried: number;
+    }>('/api/leaves/accruals/carry-over', {
+      method: 'POST',
+      body: JSON.stringify({ from_year: fromYear, to_year: toYear }),
+    }),
 
   listLeaveRequests: (params: { status?: string; limit?: number; offset?: number } = {}) => {
     const qs = new URLSearchParams();
@@ -455,6 +863,11 @@ export const api = {
     from_date: string;
     to_date: string;
     reason?: string;
+    half_day_period?: string;
+    start_time?: string;
+    end_time?: string;
+    document_id?: string;
+    attachment?: Partial<EmployeeDocument>;
   }) =>
     fetchWithErrorHandling<{ success: boolean; leave_request: LeaveRequest }>(
       '/api/leaves/requests',
@@ -478,14 +891,112 @@ export const api = {
     if (year) qs.set('year', String(year));
     return fetchWithErrorHandling<{
       year: number;
-      balances: Array<{
+      balances: LeaveBalance[];
+    }>(`/api/leaves/balances/me?${qs.toString()}`);
+  },
+
+  listLeaveBalances: (params: { year?: number; employee_id?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.year) qs.set('year', String(params.year));
+    if (params.employee_id) qs.set('employee_id', params.employee_id);
+    return fetchWithErrorHandling<{ year: number; balances: LeaveBalance[] }>(
+      `/api/leaves/balances?${qs.toString()}`,
+    );
+  },
+
+  projectLeaveBalance: (params: {
+    leave_type_id: string;
+    as_of: string;
+    employee_id?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('leave_type_id', params.leave_type_id);
+    qs.set('as_of', params.as_of);
+    if (params.employee_id) qs.set('employee_id', params.employee_id);
+    return fetchWithErrorHandling<{
+      success: boolean;
+      projection: {
+        employee_id: string;
         leave_type_id: string;
-        leave_type_name: string;
+        leave_type_name?: string;
+        as_of: string;
+        current_available: number;
+        projected_accrual: number;
+        planned_leave: number;
+        approved_future_leave: number;
+        projected_available: number;
+        accrual_schedule?: Array<{
+          allocation_id: string;
+          date: string;
+          amount: number;
+          frequency: string;
+        }>;
+      };
+    }>(`/api/leaves/balances/projection?${qs.toString()}`);
+  },
+
+  leaveReportByEmployee: (params: { year?: number; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.year) qs.set('year', String(params.year));
+    qs.set('limit', String(params.limit ?? 50));
+    qs.set('offset', String(params.offset ?? 0));
+    return fetchWithErrorHandling<{
+      year: number;
+      total: number;
+      limit: number;
+      offset: number;
+      rows: Array<{
+        employee_id: string;
+        employee_name: string;
+        year: number;
         entitled: number;
+        allocated: number;
+        accrued: number;
+        carried_over: number;
         taken: number;
         remaining: number;
+        leave_type_count: number;
       }>;
-    }>(`/api/leaves/balances/me?${qs.toString()}`);
+    }>(`/api/leaves/reports/by-employee?${qs.toString()}`);
+  },
+
+  leaveReportByType: (params: { year?: number; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.year) qs.set('year', String(params.year));
+    qs.set('limit', String(params.limit ?? 50));
+    qs.set('offset', String(params.offset ?? 0));
+    return fetchWithErrorHandling<{
+      year: number;
+      total: number;
+      limit: number;
+      offset: number;
+      rows: Array<{
+        leave_type_id: string;
+        leave_type_name: string;
+        year: number;
+        entitled: number;
+        allocated: number;
+        accrued: number;
+        carried_over: number;
+        taken: number;
+        remaining: number;
+        employee_count: number;
+      }>;
+    }>(`/api/leaves/reports/by-type?${qs.toString()}`);
+  },
+
+  leaveReportBalance: (params: { year?: number; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.year) qs.set('year', String(params.year));
+    qs.set('limit', String(params.limit ?? 50));
+    qs.set('offset', String(params.offset ?? 0));
+    return fetchWithErrorHandling<{
+      year: number;
+      total: number;
+      limit: number;
+      offset: number;
+      rows: LeaveBalance[];
+    }>(`/api/leaves/reports/balance?${qs.toString()}`);
   },
 
   // Payroll
@@ -533,6 +1044,35 @@ export const api = {
       '/api/documents',
       { method: 'POST', body: JSON.stringify(data) },
     ),
+
+  uploadDocument: async (params: {
+    file: File;
+    title?: string;
+    document_type?: string;
+    notes?: string;
+    employee_id?: string;
+  }) => {
+    const form = new FormData();
+    form.append('file', params.file);
+    if (params.title) form.append('title', params.title);
+    if (params.document_type) form.append('document_type', params.document_type);
+    if (params.notes) form.append('notes', params.notes);
+    if (params.employee_id) form.append('employee_id', params.employee_id);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/documents/upload`, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        body: form,
+      });
+      return handleResponse<{ success: boolean; document: EmployeeDocument }>(response);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ServerNotRespondingError();
+    }
+  },
+
+  documentFileUrl: (id: string) => `${API_BASE_URL}/api/documents/${id}/file`,
 
   deleteDocument: (id: string) =>
     fetchWithErrorHandling<{ success: boolean; message: string }>(

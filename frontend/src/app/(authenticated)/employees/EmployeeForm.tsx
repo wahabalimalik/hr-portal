@@ -26,7 +26,6 @@ type FormState = {
   address: string;
   date_of_birth: string;
   nationality: string;
-  role: string;
 };
 
 const emptyForm: FormState = {
@@ -46,7 +45,6 @@ const emptyForm: FormState = {
   address: '',
   date_of_birth: '',
   nationality: '',
-  role: 'employee',
 };
 
 function toForm(emp: Employee): FormState {
@@ -67,7 +65,6 @@ function toForm(emp: Employee): FormState {
     address: emp.address || '',
     date_of_birth: emp.date_of_birth?.slice(0, 10) || '',
     nationality: emp.nationality || '',
-    role: 'employee',
   };
 }
 
@@ -129,7 +126,6 @@ export function EmployeeForm({ mode, employee }: Props) {
         address: form.address || undefined,
         date_of_birth: form.date_of_birth || undefined,
         nationality: form.nationality || undefined,
-        role: form.role,
       };
 
       if (mode === 'create') {
@@ -278,18 +274,6 @@ export function EmployeeForm({ mode, employee }: Props) {
               onChange={(e) => setForm({ ...form, address: e.target.value })}
             />
           </div>
-          {mode === 'create' && (
-            <Select
-              label={t('employees.role')}
-              value={form.role}
-              onChange={(e) => setForm({ ...form, role: e.target.value })}
-              options={[
-                { value: 'employee', label: 'employee' },
-                { value: 'manager', label: 'manager' },
-                { value: 'admin', label: 'admin' },
-              ]}
-            />
-          )}
         </div>
         {error && (
           <div className="mt-4 p-3 rounded-lg bg-danger/10 text-danger text-sm break-words">

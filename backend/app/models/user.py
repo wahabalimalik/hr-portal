@@ -29,6 +29,8 @@ class User(Base):
     profile_image = Column(Text)
     is_active = Column(Boolean, default=True)
     is_activated = Column(Boolean, default=False)  # True once user sets own password
+    # Superusers bypass access groups and receive every menu.
+    is_superuser = Column(Boolean, default=False)
     otp_expires_at = Column(DateTime, nullable=True)
     password_reset_token = Column(String(255), nullable=True, index=True)
     password_reset_expires_at = Column(DateTime, nullable=True)

@@ -111,6 +111,13 @@ class EmailConfig:
 
 
 @dataclass(frozen=True)
+class LeaveConfig:
+    """Leave duration conversion settings."""
+
+    hours_per_day: float
+
+
+@dataclass(frozen=True)
 class Settings:
     app: AppConfig
     database: DatabaseConfig
@@ -118,6 +125,8 @@ class Settings:
     logging: LoggingConfig
     server: ServerConfig
     email: EmailConfig
+    leave: LeaveConfig
+    enable_scheduler: bool
 
     @property
     def app_name(self) -> str:
@@ -134,6 +143,21 @@ class Settings:
     @property
     def database_url(self) -> str:
         return self.database.url
+
+    @property
+    def hours_per_day(self) -> float:
+        return self.leave.hours_per_day
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("Invalid float for %s=%r, using default %s", name, raw, default)
+        return default
 
 
 @lru_cache()
@@ -185,6 +209,10 @@ def get_settings() -> Settings:
             from_name=os.getenv("SMTP_FROM_NAME", "HR Portal"),
             frontend_url=os.getenv("FRONTEND_URL", "http://localhost:3001"),
         ),
+        leave=LeaveConfig(
+            hours_per_day=_env_float("HOURS_PER_DAY", 8.0),
+        ),
+        enable_scheduler=_env_bool("ENABLE_SCHEDULER", True),
     )
 
     logging.basicConfig(level=settings.logging.level, format=settings.logging.format)
@@ -201,6 +229,7 @@ def get_settings() -> Settings:
         )
     logger.info("Email sending: %s", _email_status)
     logger.info("Debug mode: %s", settings.debug)
+    logger.info("Scheduler: %s", "enabled" if settings.enable_scheduler else "disabled")
     return settings
 
 

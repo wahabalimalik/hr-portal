@@ -3,6 +3,7 @@ import authReducer from './slices/authSlice';
 import themeReducer from './slices/themeSlice';
 import languageReducer from './slices/languageSlice';
 import featuresReducer from './slices/featuresSlice';
+import menusReducer from './slices/menusSlice';
 
 export const store = configureStore({
   reducer: {
@@ -10,6 +11,7 @@ export const store = configureStore({
     theme: themeReducer,
     language: languageReducer,
     features: featuresReducer,
+    menus: menusReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

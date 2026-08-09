@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAppDispatch } from '@/lib/redux/hooks';
 import { setUser } from '@/lib/redux/slices/authSlice';
+import { setMenus } from '@/lib/redux/slices/menusSlice';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { api, ServerNotRespondingError } from '@/lib/api';
 import { Card, Input, Button } from '@/components/ui';
@@ -40,6 +41,14 @@ export default function LoginPage() {
           path: '/',
         });
         dispatch(setUser(response.user));
+        try {
+          const menus = await api.getMyMenus();
+          dispatch(
+            setMenus({ menus: menus.menus, is_superuser: menus.is_superuser }),
+          );
+        } catch {
+          // Sidebar will retry via provider on next full load
+        }
         router.push('/dashboard');
       } else {
         setError(response.message || t('auth.wrongCredentials'));

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { api, LeaveRequest, ServerNotRespondingError } from '@/lib/api';
 import {
@@ -28,9 +27,6 @@ export default function LeaveDetailPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const user = useAppSelector((state) => state.auth.user);
-  const isAdmin = user?.role === 'admin' || user?.role === 'manager';
-
   const [request, setRequest] = useState<LeaveRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -107,6 +103,13 @@ export default function LeaveDetailPage() {
           <Badge variant={statusVariant[request.status] || 'default'}>
             {t(`leaves.${request.status}` as never)}
           </Badge>
+          {request.approval_stage && request.status === 'pending' && (
+            <Badge variant="info" size="sm">
+              {request.approval_stage === 'officer_pending'
+                ? t('leaves.stageOfficerPending')
+                : t('leaves.stageApproverPending')}
+            </Badge>
+          )}
         </div>
         <Link href="/leaves">
           <Button variant="secondary">{t('common.back')}</Button>
@@ -117,8 +120,28 @@ export default function LeaveDetailPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
           <Field label={t('leaves.leaveType')} value={request.leave_type_name} />
           <Field label={t('leaves.days')} value={String(request.days)} />
+          <Field
+            label={t('leaves.durationType')}
+            value={request.duration_type || 'day'}
+          />
           <Field label={t('leaves.fromDate')} value={request.from_date} />
           <Field label={t('leaves.toDate')} value={request.to_date} />
+          {request.duration_type === 'half_day' && (
+            <Field
+              label={t('leaves.halfDayPeriod')}
+              value={
+                request.half_day_period === 'pm'
+                  ? t('leaves.halfDayPm')
+                  : t('leaves.halfDayAm')
+              }
+            />
+          )}
+          {request.duration_type === 'hours' && (
+            <>
+              <Field label={t('leaves.startTime')} value={request.start_time || '-'} />
+              <Field label={t('leaves.endTime')} value={request.end_time || '-'} />
+            </>
+          )}
           <Field
             label={t('leaves.submittedAt')}
             value={request.submitted_at?.slice(0, 19).replace('T', ' ') || '-'}
@@ -135,10 +158,37 @@ export default function LeaveDetailPage() {
               {request.reason || '-'}
             </div>
           </div>
+          <div className="sm:col-span-2">
+            <div className="text-xs uppercase tracking-wider text-foreground-muted mb-1">
+              {t('leaves.supportingDocument')}
+            </div>
+            {request.document ? (
+              <div className="text-sm text-foreground space-y-1">
+                <div className="font-medium">{request.document.title}</div>
+                {request.document.filename && (
+                  <div className="text-foreground-muted font-mono text-xs">
+                    {request.document.filename}
+                  </div>
+                )}
+                {request.document.storage_path && request.document_id && (
+                  <a
+                    href={api.documentFileUrl(request.document_id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block text-primary hover:underline text-sm mt-1"
+                  >
+                    {t('leaves.viewDocument')}
+                  </a>
+                )}
+              </div>
+            ) : (
+              <div className="text-sm text-foreground">-</div>
+            )}
+          </div>
         </div>
       </Card>
 
-      {isAdmin && request.status === 'pending' && (
+      {request.can_approve && request.status === 'pending' && (
         <Card>
           <h3 className="text-lg font-semibold text-foreground mb-3">
             {t('common.actions')}

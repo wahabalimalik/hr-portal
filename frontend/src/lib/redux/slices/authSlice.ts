@@ -7,16 +7,20 @@ export interface User {
   employee_code: string;
   role: 'employee' | 'manager' | 'admin' | string;
   profile_image?: string;
+  is_active?: boolean;
+  is_activated?: boolean;
+  is_superuser?: boolean;
 }
 
 export interface Company {
-  id: number | null;
+  id: string | number | null;
   name: string;
   logo_url: string | null;
   logo: string | null;
   email?: string;
   phone?: string;
   website?: string;
+  address?: string;
 }
 
 export interface AuthState {
