@@ -391,6 +391,18 @@ def worked_ratio_for_period(
     return ratio, qualifying, scheduled
 
 
+def _seniority_start(db: Session, allocation: LeaveAllocation, plan: AccrualPlan) -> date:
+    """Anchor date for 'after period' milestones (allocation start or hire/join date)."""
+    mode = (getattr(plan, "seniority_from", None) or "allocation_date").strip().lower()
+    if mode in ("hire_date", "join_date"):
+        emp = allocation.employee
+        if emp is None:
+            emp = db.query(Employee).filter(Employee.id == allocation.employee_id).first()
+        if emp and emp.hire_date:
+            return emp.hire_date
+    return allocation.start_date
+
+
 def _milestone_active(milestone: AccrualMilestone, allocation_start: date, as_of: date) -> bool:
     if milestone.milestone_start == "immediate" or not milestone.after_value:
         return as_of >= allocation_start
@@ -533,7 +545,8 @@ def run_accrual_for_allocation(
     if not plan or not plan.is_active:
         return {"allocation_id": allocation.id, "posted": 0, "skipped": "inactive_plan"}
 
-    milestone = _active_milestone(plan, allocation.start_date, as_of)
+    seniority = _seniority_start(db, allocation, plan)
+    milestone = _active_milestone(plan, seniority, as_of)
     if not milestone:
         return {"allocation_id": allocation.id, "posted": 0, "skipped": "no_milestone"}
 
@@ -550,7 +563,7 @@ def run_accrual_for_allocation(
 
     for idx, post_date in enumerate(candidates):
         # Re-evaluate milestone at each date (seniority can change)
-        ms = _active_milestone(plan, allocation.start_date, post_date) or milestone
+        ms = _active_milestone(plan, seniority, post_date) or milestone
         # If frequency config changes with seniority, regenerate is not done mid-loop;
         # amounts/caps still follow the active milestone.
         amount = float(ms.accrual_amount or 0)
@@ -795,7 +808,7 @@ def run_carry_over(
         return {"carried": 0, "skipped": "not_accrual"}
     plan = allocation.accrual_plan
     as_of = date(to_year, 1, 1)
-    ms = _active_milestone(plan, allocation.start_date, as_of)
+    ms = _active_milestone(plan, _seniority_start(db, allocation, plan), as_of)
     if not ms:
         return {"carried": 0, "skipped": "no_milestone"}
 
@@ -947,7 +960,8 @@ def _simulate_future_accruals(
         if allocation.end_date and allocation.end_date < as_of:
             effective_end = allocation.end_date
 
-        milestone = _active_milestone(plan, allocation.start_date, as_of)
+        seniority = _seniority_start(db, allocation, plan)
+        milestone = _active_milestone(plan, seniority, as_of)
         if not milestone:
             continue
 
@@ -964,7 +978,7 @@ def _simulate_future_accruals(
         sim_last_year = last.year if last else None
 
         for post_date in candidates:
-            ms = _active_milestone(plan, allocation.start_date, post_date) or milestone
+            ms = _active_milestone(plan, seniority, post_date) or milestone
             amount = float(ms.accrual_amount or 0)
             yearly_cap = float(ms.yearly_cap) if ms.yearly_cap is not None else None
             balance_cap = float(ms.balance_cap) if ms.balance_cap is not None else None

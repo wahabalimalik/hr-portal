@@ -1,111 +1,133 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import { api, Employee, ServerNotRespondingError } from '@/lib/api';
-import { Badge, Button, Card, Input, LoadingSpinner } from '@/components/ui';
+import { applyListControls, uniqueOptions, useListControls } from '@/lib/listControls';
+import { Employee, ServerNotRespondingError, api } from '@/lib/api';
+import { Badge, ControlPanel, ListView } from '@/components/ui';
 
 export default function EmployeesPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const user = useAppSelector((state) => state.auth.user);
   const isAdmin = user?.role === 'admin' || user?.role === 'manager';
+  const { search, setSearch, filters, setFilter, groupBy, setGroupBy } = useListControls();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const emp = await api.listEmployees({ search: search || undefined, limit: 100 });
+      const emp = await api.listEmployees({ limit: 200 });
       setEmployees(emp.employees);
     } catch (err) {
       if (err instanceof ServerNotRespondingError) router.push('/server-error');
     } finally {
       setLoading(false);
     }
-  }, [router, search]);
+  }, [router]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  const records = useMemo(
+    () =>
+      applyListControls(employees, {
+        search,
+        getSearchText: (emp) =>
+          `${emp.full_name} ${emp.email} ${emp.employee_code} ${emp.job_title || ''} ${emp.department_name || ''}`,
+        filters,
+        getFilterValue: (emp, key) => {
+          if (key === 'status') return emp.status;
+          if (key === 'department') return emp.department_name || '';
+          return '';
+        },
+      }),
+    [employees, filters, search],
+  );
+
+  const statusLabel = (status: string) =>
+    t(`employees.${status === 'on_leave' ? 'onLeave' : status}` as never);
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold text-foreground">{t('employees.title')}</h1>
-        {isAdmin && (
-          <Link href="/employees/new">
-            <Button>{t('employees.addEmployee')}</Button>
-          </Link>
-        )}
-      </div>
+      <ControlPanel
+        title={t('employees.title')}
+        createHref="/employees/new"
+        canCreate={isAdmin}
+        search={search}
+        onSearchChange={setSearch}
+        filters={[
+          {
+            key: 'status',
+            label: t('employees.status'),
+            options: uniqueOptions(employees, (emp) => emp.status, statusLabel),
+          },
+          {
+            key: 'department',
+            label: t('employees.department'),
+            options: uniqueOptions(employees, (emp) => emp.department_name),
+          },
+        ]}
+        activeFilters={filters}
+        onFilterChange={setFilter}
+        groupByOptions={[
+          { value: 'department', label: t('employees.department') },
+          { value: 'status', label: t('employees.status') },
+        ]}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+      />
 
-      <Card padding="sm">
-        <Input
-          placeholder={t('employees.searchPlaceholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </Card>
-
-      {loading ? (
-        <LoadingSpinner />
-      ) : employees.length === 0 ? (
-        <Card>
-          <p className="text-foreground-muted">{t('employees.empty')}</p>
-        </Card>
-      ) : (
-        <Card padding="none">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-card-border text-start text-foreground-muted">
-                  <th className="p-3 text-start">{t('employees.employeeCode')}</th>
-                  <th className="p-3 text-start">{t('employees.fullName')}</th>
-                  <th className="p-3 text-start">{t('employees.email')}</th>
-                  <th className="p-3 text-start">{t('employees.jobTitle')}</th>
-                  <th className="p-3 text-start">{t('employees.department')}</th>
-                  <th className="p-3 text-start">{t('employees.status')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {employees.map((emp) => (
-                  <tr
-                    key={emp.id}
-                    onClick={() => router.push(`/employees/${emp.id}`)}
-                    className="border-b border-card-border last:border-b-0 cursor-pointer hover:bg-background-secondary transition-colors"
-                  >
-                    <td className="p-3 font-mono text-xs">{emp.employee_code}</td>
-                    <td className="p-3 font-medium">{emp.full_name}</td>
-                    <td className="p-3 text-foreground-muted">{emp.email}</td>
-                    <td className="p-3">{emp.job_title || '-'}</td>
-                    <td className="p-3">{emp.department_name || '-'}</td>
-                    <td className="p-3">
-                      <Badge
-                        variant={
-                          emp.status === 'active'
-                            ? 'success'
-                            : emp.status === 'on_leave'
-                              ? 'warning'
-                              : 'danger'
-                        }
-                        size="sm"
-                      >
-                        {t(`employees.${emp.status === 'on_leave' ? 'onLeave' : emp.status}` as never)}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      <ListView
+        records={records}
+        loading={loading}
+        emptyMessage={t('employees.empty')}
+        getRowId={(emp) => emp.id}
+        onRowClick={(emp) => router.push(`/employees/${emp.id}`)}
+        groupBy={groupBy}
+        getGroupValue={(emp, key) =>
+          key === 'department' ? emp.department_name || '—' : emp.status
+        }
+        getGroupLabel={(value, key) => (key === 'status' ? statusLabel(value) : value)}
+        columns={[
+          { key: 'employee_code', header: t('employees.employeeCode'), className: 'font-mono text-xs' },
+          { key: 'full_name', header: t('employees.fullName'), className: 'font-medium' },
+          { key: 'email', header: t('employees.email'), className: 'text-foreground-muted' },
+          {
+            key: 'job_title',
+            header: t('employees.jobTitle'),
+            render: (emp) => emp.job_title || '—',
+          },
+          {
+            key: 'department',
+            header: t('employees.department'),
+            render: (emp) => emp.department_name || '—',
+          },
+          {
+            key: 'status',
+            header: t('employees.status'),
+            render: (emp) => (
+              <Badge
+                variant={
+                  emp.status === 'active'
+                    ? 'success'
+                    : emp.status === 'on_leave'
+                      ? 'warning'
+                      : 'danger'
+                }
+                size="sm"
+              >
+                {statusLabel(emp.status)}
+              </Badge>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

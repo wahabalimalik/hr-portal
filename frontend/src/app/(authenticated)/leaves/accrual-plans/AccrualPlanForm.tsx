@@ -14,13 +14,14 @@ type PlanForm = {
   carry_over_time: string;
   carry_over_month: number | null;
   carry_over_day: number | null;
+  seniority_from: string;
   is_active: boolean;
   milestones: AccrualMilestone[];
 };
 
-export const emptyMilestone = (): AccrualMilestone => ({
+export const emptyMilestone = (sequence = 10): AccrualMilestone => ({
   name: 'Standard rate',
-  sequence: 10,
+  sequence,
   milestone_start: 'immediate',
   after_value: 0,
   after_unit: 'years',
@@ -46,6 +47,7 @@ export const emptyPlan = (): PlanForm => ({
   carry_over_time: 'start_of_year',
   carry_over_month: 1,
   carry_over_day: 1,
+  seniority_from: 'allocation_date',
   is_active: true,
   milestones: [emptyMilestone()],
 });
@@ -59,6 +61,7 @@ function toForm(plan: AccrualPlan): PlanForm {
     carry_over_time: plan.carry_over_time,
     carry_over_month: plan.carry_over_month ?? 1,
     carry_over_day: plan.carry_over_day ?? 1,
+    seniority_from: plan.seniority_from || 'allocation_date',
     is_active: plan.is_active,
     milestones: plan.milestones.length ? plan.milestones : [emptyMilestone()],
   };
@@ -154,6 +157,16 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                 { value: 'custom', label: 'Custom' },
               ]}
             />
+            <Select
+              label={t('leaves.seniorityFrom')}
+              value={form.seniority_from}
+              onChange={(e) => setForm({ ...form, seniority_from: e.target.value })}
+              helperText={t('leaves.seniorityFromHint')}
+              options={[
+                { value: 'allocation_date', label: t('leaves.seniorityFromAllocation') },
+                { value: 'hire_date', label: t('leaves.seniorityFromHire') },
+              ]}
+            />
           </div>
           {form.carry_over_time === 'custom' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -214,9 +227,14 @@ export function AccrualPlanForm({ mode, plan }: Props) {
               type="button"
               size="sm"
               variant="secondary"
-              onClick={() =>
-                setForm({ ...form, milestones: [...form.milestones, emptyMilestone()] })
-              }
+              onClick={() => {
+                const nextSeq =
+                  Math.max(0, ...form.milestones.map((m) => Number(m.sequence) || 0)) + 10;
+                setForm({
+                  ...form,
+                  milestones: [...form.milestones, emptyMilestone(nextSeq)],
+                });
+              }}
             >
               {t('leaves.addMilestone')}
             </Button>
@@ -262,6 +280,7 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                     onChange={(e) =>
                       updateMilestone(idx, { frequency_day: Number(e.target.value) })
                     }
+                    helperText={t('leaves.frequencyDayHintWeekly')}
                     options={[
                       { value: '0', label: 'Monday' },
                       { value: '1', label: 'Tuesday' },
@@ -287,6 +306,11 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                         frequency_day: Number(e.target.value) || 1,
                       })
                     }
+                    helperText={
+                      ms.frequency === 'twice_month'
+                        ? t('leaves.frequencyDayHintTwiceMonth')
+                        : t('leaves.frequencyDayHintMonthly')
+                    }
                   />
                 )}
                 {ms.frequency === 'twice_month' && (
@@ -299,6 +323,7 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                         frequency_day_2: Number(e.target.value) || 15,
                       })
                     }
+                    helperText={t('leaves.frequencyDayHintTwiceMonthSecond')}
                   />
                 )}
                 {(ms.frequency === 'yearly' || ms.frequency === 'twice_year') && (
@@ -322,6 +347,7 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                           frequency_day: Number(e.target.value) || 1,
                         })
                       }
+                      helperText={t('leaves.frequencyDayHintYearly')}
                     />
                   </>
                 )}
@@ -434,6 +460,7 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                           after_value: Number(e.target.value) || 0,
                         })
                       }
+                      helperText={t('leaves.afterValueHint')}
                     />
                     <Select
                       label={t('leaves.afterUnit')}
@@ -458,6 +485,7 @@ export function AccrualPlanForm({ mode, plan }: Props) {
                       sequence: Number(e.target.value) || (idx + 1) * 10,
                     })
                   }
+                  helperText={t('leaves.sequenceHint')}
                 />
               </div>
               {form.milestones.length > 1 && (

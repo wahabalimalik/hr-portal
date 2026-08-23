@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { applyListControls, uniqueOptions, useListControls } from '@/lib/listControls';
 import { api, AttendanceRecord, ServerNotRespondingError } from '@/lib/api';
-import { Badge, Button, Card, LoadingSpinner } from '@/components/ui';
+import { Badge, Button, ControlPanel, ListView } from '@/components/ui';
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '-';
@@ -30,6 +31,7 @@ function hoursBetween(start?: string | null, end?: string | null): string {
 export default function AttendancePage() {
   const { t } = useTranslation();
   const router = useRouter();
+  const { search, setSearch, filters, setFilter, groupBy, setGroupBy } = useListControls();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
@@ -79,68 +81,104 @@ export default function AttendancePage() {
     }
   };
 
+  const filtered = useMemo(
+    () =>
+      applyListControls(records, {
+        search,
+        getSearchText: (r) => `${r.date} ${r.status} ${r.source}`,
+        filters,
+        getFilterValue: (r, key) => (key === 'status' ? r.status : ''),
+      }),
+    [filters, records, search],
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold text-foreground">{t('attendance.myAttendance')}</h1>
-        <div className="flex gap-2">
-          {canCheckIn && (
-            <Button onClick={doCheckIn} loading={acting}>
-              {t('attendance.checkIn')}
-            </Button>
-          )}
-          {canCheckOut && (
-            <Button onClick={doCheckOut} loading={acting} variant="secondary">
-              {t('attendance.checkOut')}
-            </Button>
-          )}
-        </div>
-      </div>
+      <ControlPanel
+        title={t('attendance.myAttendance')}
+        canCreate={false}
+        extraActions={
+          <>
+            {canCheckIn && (
+              <Button size="sm" onClick={doCheckIn} loading={acting}>
+                {t('attendance.checkIn')}
+              </Button>
+            )}
+            {canCheckOut && (
+              <Button size="sm" onClick={doCheckOut} loading={acting} variant="secondary">
+                {t('attendance.checkOut')}
+              </Button>
+            )}
+          </>
+        }
+        search={search}
+        onSearchChange={setSearch}
+        filters={[
+          {
+            key: 'status',
+            label: t('attendance.status'),
+            options: uniqueOptions(records, (r) => r.status, (v) =>
+              t(`attendance.${v}` as never),
+            ),
+          },
+        ]}
+        activeFilters={filters}
+        onFilterChange={setFilter}
+        groupByOptions={[
+          { value: 'status', label: t('attendance.status') },
+          { value: 'source', label: t('attendance.source') },
+        ]}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+      />
 
       {message && (
         <div className="p-3 rounded-lg bg-success/10 text-success text-sm">{message}</div>
       )}
 
-      {loading ? (
-        <LoadingSpinner />
-      ) : records.length === 0 ? (
-        <Card>
-          <p className="text-foreground-muted">{t('attendance.empty')}</p>
-        </Card>
-      ) : (
-        <Card padding="none">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-card-border text-foreground-muted">
-                  <th className="p-3 text-start">{t('attendance.date')}</th>
-                  <th className="p-3 text-start">{t('attendance.checkIn')}</th>
-                  <th className="p-3 text-start">{t('attendance.checkOut')}</th>
-                  <th className="p-3 text-start">{t('attendance.hours')}</th>
-                  <th className="p-3 text-start">{t('attendance.status')}</th>
-                  <th className="p-3 text-start">{t('attendance.source')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((r) => (
-                  <tr key={r.id} className="border-b border-card-border last:border-b-0">
-                    <td className="p-3 font-medium">{r.date}</td>
-                    <td className="p-3">{formatTime(r.check_in)}</td>
-                    <td className="p-3">{formatTime(r.check_out)}</td>
-                    <td className="p-3">{hoursBetween(r.check_in, r.check_out)}</td>
-                    <td className="p-3">
-                      <Badge variant="success" size="sm">
-                        {t(`attendance.${r.status}` as never)}
-                      </Badge>
-                    </td>
-                    <td className="p-3 text-foreground-muted text-xs">{r.source}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      <ListView
+        records={filtered}
+        loading={loading}
+        emptyMessage={t('attendance.empty')}
+        getRowId={(r) => r.id}
+        groupBy={groupBy}
+        getGroupValue={(r, key) => (key === 'source' ? r.source : r.status)}
+        getGroupLabel={(value, key) =>
+          key === 'status' ? t(`attendance.${value}` as never) : value
+        }
+        columns={[
+          { key: 'date', header: t('attendance.date'), className: 'font-medium' },
+          {
+            key: 'check_in',
+            header: t('attendance.checkIn'),
+            render: (r) => formatTime(r.check_in),
+          },
+          {
+            key: 'check_out',
+            header: t('attendance.checkOut'),
+            render: (r) => formatTime(r.check_out),
+          },
+          {
+            key: 'hours',
+            header: t('attendance.hours'),
+            render: (r) => hoursBetween(r.check_in, r.check_out),
+          },
+          {
+            key: 'status',
+            header: t('attendance.status'),
+            render: (r) => (
+              <Badge variant="success" size="sm">
+                {t(`attendance.${r.status}` as never)}
+              </Badge>
+            ),
+          },
+          {
+            key: 'source',
+            header: t('attendance.source'),
+            className: 'text-foreground-muted text-xs',
+          },
+        ]}
+      />
     </div>
   );
 }

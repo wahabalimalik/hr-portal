@@ -10,6 +10,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  FormActionPanel,
   LoadingSpinner,
 } from '@/components/ui';
 import { AnnouncementForm } from '../AnnouncementForm';
@@ -90,17 +91,29 @@ export default function AnnouncementDetailPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-2xl font-bold text-foreground">{title}</h1>
         <div className="flex gap-2">
+          <FormActionPanel
+            actions={
+              isAdmin
+                ? [
+                    {
+                      key: 'edit',
+                      label: t('common.edit'),
+                      onClick: () => setEditing(true),
+                    },
+                    {
+                      key: 'delete',
+                      label: t('common.delete'),
+                      onClick: remove,
+                      danger: true,
+                      disabled: busy,
+                    },
+                  ]
+                : []
+            }
+          />
           <Link href="/announcements">
             <Button variant="secondary">{t('common.back')}</Button>
           </Link>
-          {isAdmin && !editing && (
-            <>
-              <Button onClick={() => setEditing(true)}>{t('common.edit')}</Button>
-              <Button variant="danger" onClick={remove} disabled={busy}>
-                {t('common.delete')}
-              </Button>
-            </>
-          )}
         </div>
       </div>
 

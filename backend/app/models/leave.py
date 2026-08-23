@@ -80,6 +80,8 @@ class AccrualPlan(Base):
     carry_over_time = Column(String(30), default="start_of_year")
     carry_over_month = Column(Integer, nullable=True)  # 1-12 when custom
     carry_over_day = Column(Integer, nullable=True)  # 1-31 when custom
+    # allocation_date | hire_date — when "after period" milestones unlock
+    seniority_from = Column(String(30), default="allocation_date")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

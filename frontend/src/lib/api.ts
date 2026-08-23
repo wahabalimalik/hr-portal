@@ -85,6 +85,10 @@ export interface HRUser {
   is_active?: boolean;
   is_activated?: boolean;
   is_superuser?: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+  employee?: Employee | null;
+  access_groups?: { id: string; name: string }[];
 }
 
 export interface Employee {
@@ -189,6 +193,7 @@ export interface AccrualPlan {
   carry_over_time: string;
   carry_over_month?: number | null;
   carry_over_day?: number | null;
+  seniority_from?: string;
   is_active: boolean;
   milestones: AccrualMilestone[];
   milestone_count?: number;
@@ -421,6 +426,9 @@ export const api = {
       '/api/users/available-employees',
     ),
 
+  getUser: (id: string) =>
+    fetchWithErrorHandling<{ user: HRUser }>(`/api/users/${id}`),
+
   createUser: (data: {
     employee_id: string;
     role?: string;
@@ -443,6 +451,18 @@ export const api = {
     fetchWithErrorHandling<{ success: boolean; user: HRUser }>(
       `/api/users/${id}`,
       { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+
+  setUserPassword: (id: string, password: string) =>
+    fetchWithErrorHandling<{ success: boolean; message: string; user: HRUser }>(
+      `/api/users/${id}/set-password`,
+      { method: 'POST', body: JSON.stringify({ password }) },
+    ),
+
+  sendUserPasswordLink: (id: string) =>
+    fetchWithErrorHandling<{ success: boolean; message: string; user: HRUser }>(
+      `/api/users/${id}/send-password-link`,
+      { method: 'POST' },
     ),
 
   listAccessGroups: () =>
@@ -682,6 +702,11 @@ export const api = {
     );
   },
 
+  getPublicHoliday: (id: string) =>
+    fetchWithErrorHandling<{ public_holiday: PublicHoliday }>(
+      `/api/leaves/public-holidays/${id}`,
+    ),
+
   createPublicHoliday: (data: Partial<PublicHoliday>) =>
     fetchWithErrorHandling<{ success: boolean; public_holiday: PublicHoliday }>(
       '/api/leaves/public-holidays',
@@ -704,6 +729,9 @@ export const api = {
     fetchWithErrorHandling<{ leave_types: LeaveType[] }>(
       `/api/leaves/types${activeOnly ? '?active_only=true' : ''}`,
     ),
+
+  getLeaveType: (id: string) =>
+    fetchWithErrorHandling<{ leave_type: LeaveType }>(`/api/leaves/types/${id}`),
 
   createLeaveType: (data: Partial<LeaveType>) =>
     fetchWithErrorHandling<{ success: boolean; leave_type: LeaveType }>(
@@ -868,11 +896,38 @@ export const api = {
     end_time?: string;
     document_id?: string;
     attachment?: Partial<EmployeeDocument>;
+    employee_id?: string;
   }) =>
     fetchWithErrorHandling<{ success: boolean; leave_request: LeaveRequest }>(
       '/api/leaves/requests',
       { method: 'POST', body: JSON.stringify(data) },
     ),
+
+  previewLeaveRequest: (params: {
+    leave_type_id: string;
+    from_date: string;
+    to_date?: string;
+    employee_id?: string;
+    half_day_period?: string;
+    start_time?: string;
+    end_time?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('leave_type_id', params.leave_type_id);
+    qs.set('from_date', params.from_date);
+    if (params.to_date) qs.set('to_date', params.to_date);
+    if (params.employee_id) qs.set('employee_id', params.employee_id);
+    if (params.half_day_period) qs.set('half_day_period', params.half_day_period);
+    if (params.start_time) qs.set('start_time', params.start_time);
+    if (params.end_time) qs.set('end_time', params.end_time);
+    return fetchWithErrorHandling<{
+      days: number;
+      duration_type: string;
+      employee_id: string;
+      employee_name: string;
+      department_name?: string | null;
+    }>(`/api/leaves/requests/preview?${qs.toString()}`);
+  },
 
   approveLeave: (id: string, note?: string) =>
     fetchWithErrorHandling<{ success: boolean; leave_request: LeaveRequest }>(

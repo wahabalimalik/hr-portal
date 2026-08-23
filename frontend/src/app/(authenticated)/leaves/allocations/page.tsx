@@ -5,14 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import {
-  AccrualPlan,
-  LeaveAllocation,
-  LeaveType,
-  ServerNotRespondingError,
-  api,
-} from '@/lib/api';
-import { Badge, Button, Card, Input, LoadingSpinner, Modal, Select } from '@/components/ui';
+import { applyListControls, uniqueOptions, useListControls } from '@/lib/listControls';
+import { LeaveAllocation, LeaveType, ServerNotRespondingError, api } from '@/lib/api';
+import { Badge, Button, ControlPanel, ListView } from '@/components/ui';
 
 function statusLabel(status: string, t: (k: never) => string) {
   const map: Record<string, string> = {
@@ -43,23 +38,13 @@ export default function AllocationsPage() {
   const user = useAppSelector((state) => state.auth.user);
   const isAdmin =
     user?.role === 'admin' || user?.role === 'manager' || Boolean(user?.is_superuser);
+  const { search, setSearch, filters, setFilter, groupBy, setGroupBy } = useListControls();
 
   const [allocations, setAllocations] = useState<LeaveAllocation[]>([]);
   const [types, setTypes] = useState<LeaveType[]>([]);
-  const [plans, setPlans] = useState<AccrualPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [requestOpen, setRequestOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [form, setForm] = useState({
-    leave_type_id: '',
-    allocation_type: 'regular',
-    accrual_plan_id: '',
-    number_of_days: '0',
-    start_date: new Date().toISOString().slice(0, 10),
-    notes: '',
-  });
 
   const requestableTypes = useMemo(
     () => types.filter((lt) => lt.is_active !== false && lt.allow_employee_allocation_request),
@@ -69,14 +54,12 @@ export default function AllocationsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [allocRes, typeRes, planRes] = await Promise.all([
+      const [allocRes, typeRes] = await Promise.all([
         api.listAllocations(),
         api.listLeaveTypes(true),
-        api.listAccrualPlans().catch(() => ({ accrual_plans: [] as AccrualPlan[] })),
       ]);
       setAllocations(allocRes.allocations);
       setTypes(typeRes.leave_types);
-      setPlans(planRes.accrual_plans);
     } catch (err) {
       if (err instanceof ServerNotRespondingError) router.push('/server-error');
       else setError(err instanceof Error ? err.message : String(err));
@@ -88,45 +71,6 @@ export default function AllocationsPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const openRequest = () => {
-    setError('');
-    setForm({
-      leave_type_id: requestableTypes[0]?.id || '',
-      allocation_type: 'regular',
-      accrual_plan_id: '',
-      number_of_days: '0',
-      start_date: new Date().toISOString().slice(0, 10),
-      notes: '',
-    });
-    setRequestOpen(true);
-  };
-
-  const submitRequest = async () => {
-    if (!form.leave_type_id || !form.start_date) return;
-    if (form.allocation_type === 'accrual' && !form.accrual_plan_id) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      const res = await api.requestAllocation({
-        leave_type_id: form.leave_type_id,
-        allocation_type: form.allocation_type,
-        accrual_plan_id:
-          form.allocation_type === 'accrual' ? form.accrual_plan_id || undefined : undefined,
-        number_of_days:
-          form.allocation_type === 'regular' ? Number(form.number_of_days) || 0 : undefined,
-        start_date: form.start_date,
-        notes: form.notes || undefined,
-      });
-      setRequestOpen(false);
-      setMessage(t('leaves.requestAllocation'));
-      router.push(`/leaves/allocations/${res.allocation.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const runAccruals = async () => {
     setMessage('');
@@ -153,45 +97,79 @@ export default function AllocationsPage() {
     }
   };
 
+  const records = useMemo(
+    () =>
+      applyListControls(allocations, {
+        search,
+        getSearchText: (a) =>
+          `${a.employee_name || ''} ${a.leave_type_name || ''} ${a.allocation_type} ${a.status}`,
+        filters,
+        getFilterValue: (a, key) => {
+          if (key === 'status') return a.status;
+          if (key === 'type') return a.allocation_type;
+          return '';
+        },
+      }),
+    [allocations, filters, search],
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">
-            {t('leaves.allocationsTitle')}
-          </h1>
-          <p className="text-sm text-foreground-muted mt-1 max-w-2xl">
-            {t('leaves.allocationsDesc')}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {isAdmin && (
+      <ControlPanel
+        title={t('leaves.allocationsTitle')}
+        description={t('leaves.allocationsDesc')}
+        createHref={isAdmin ? '/leaves/allocations/new' : '/leaves/allocations/request'}
+        canCreate={isAdmin || requestableTypes.length > 0}
+        extraActions={
+          isAdmin ? (
             <>
-              <Button variant="secondary" onClick={runAccruals}>
+              <Button size="sm" variant="secondary" onClick={runAccruals}>
                 {t('leaves.runAccruals')}
               </Button>
-              <Button variant="secondary" onClick={runCarryOver}>
+              <Button size="sm" variant="secondary" onClick={runCarryOver}>
                 {t('leaves.runCarryOver')}
               </Button>
-              <Link href="/leaves/allocations/new">
-                <Button>{t('leaves.addAllocation')}</Button>
-              </Link>
+              {requestableTypes.length > 0 && (
+                <Link href="/leaves/allocations/request">
+                  <Button size="sm" variant="secondary">
+                    {t('leaves.requestAllocation')}
+                  </Button>
+                </Link>
+              )}
             </>
-          )}
-          <Button
-            variant={isAdmin ? 'secondary' : 'primary'}
-            onClick={openRequest}
-            disabled={requestableTypes.length === 0}
-          >
-            {t('leaves.requestAllocation')}
-          </Button>
-        </div>
-      </div>
+          ) : undefined
+        }
+        search={search}
+        onSearchChange={setSearch}
+        filters={[
+          {
+            key: 'status',
+            label: t('common.status'),
+            options: uniqueOptions(allocations, (a) => a.status, (v) => statusLabel(v, t)),
+          },
+          {
+            key: 'type',
+            label: t('leaves.allocationType'),
+            options: uniqueOptions(allocations, (a) => a.allocation_type, (v) =>
+              v === 'accrual' ? t('leaves.accrual') : t('leaves.regular'),
+            ),
+          },
+        ]}
+        activeFilters={filters}
+        onFilterChange={setFilter}
+        groupByOptions={[
+          { value: 'status', label: t('common.status') },
+          { value: 'leave_type', label: t('leaves.leaveType') },
+          { value: 'type', label: t('leaves.allocationType') },
+        ]}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+      />
 
       {message && (
         <div className="p-3 rounded-lg bg-success/10 text-success text-sm">{message}</div>
       )}
-      {error && !requestOpen && (
+      {error && (
         <div className="p-3 rounded-lg bg-danger/10 text-danger text-sm">{error}</div>
       )}
       {!isAdmin && requestableTypes.length === 0 && !loading && (
@@ -200,145 +178,56 @@ export default function AllocationsPage() {
         </div>
       )}
 
-      {loading ? (
-        <LoadingSpinner />
-      ) : allocations.length === 0 ? (
-        <Card>
-          <p className="text-foreground-muted">{t('leaves.emptyAllocations')}</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {isAdmin && (
-              <Link href="/leaves/allocations/new">
-                <Button>{t('leaves.addAllocation')}</Button>
-              </Link>
-            )}
-            <Button onClick={openRequest} disabled={requestableTypes.length === 0}>
-              {t('leaves.requestAllocation')}
-            </Button>
-          </div>
-        </Card>
-      ) : (
-        <Card padding="none">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-card-border text-foreground-muted">
-                  {isAdmin && <th className="p-3 text-start">{t('employees.fullName')}</th>}
-                  <th className="p-3 text-start">{t('leaves.leaveType')}</th>
-                  <th className="p-3 text-start">{t('leaves.allocationType')}</th>
-                  <th className="p-3 text-start">{t('leaves.startDate')}</th>
-                  <th className="p-3 text-start">{t('common.status')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {allocations.map((a) => (
-                  <tr
-                    key={a.id}
-                    className="border-b border-card-border last:border-b-0 cursor-pointer hover:bg-background-secondary/60"
-                    onClick={() => router.push(`/leaves/allocations/${a.id}`)}
-                  >
-                    {isAdmin && <td className="p-3 font-medium">{a.employee_name}</td>}
-                    <td className="p-3">{a.leave_type_name}</td>
-                    <td className="p-3">
-                      {a.allocation_type === 'accrual'
-                        ? `${t('leaves.accrual')}${a.accrual_plan_name ? ` · ${a.accrual_plan_name}` : ''}`
-                        : `${t('leaves.regular')} (${a.number_of_days})`}
-                    </td>
-                    <td className="p-3">{a.start_date}</td>
-                    <td className="p-3">
-                      <Badge variant={statusVariant(a.status)} size="sm">
-                        {statusLabel(a.status, t)}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      <Modal
-        isOpen={requestOpen}
-        onClose={() => setRequestOpen(false)}
-        title={t('leaves.requestAllocation')}
-        size="md"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-foreground-muted">{t('leaves.requestAllocationDesc')}</p>
-          {requestableTypes.length === 0 ? (
-            <p className="text-sm text-danger">{t('leaves.noRequestableTypes')}</p>
-          ) : (
-            <>
-              <Select
-                label={t('leaves.leaveType')}
-                value={form.leave_type_id}
-                onChange={(e) => setForm({ ...form, leave_type_id: e.target.value })}
-                options={requestableTypes.map((lt) => ({
-                  value: lt.id,
-                  label: lt.name_en,
-                }))}
-              />
-              <Select
-                label={t('leaves.allocationType')}
-                value={form.allocation_type}
-                onChange={(e) => setForm({ ...form, allocation_type: e.target.value })}
-                options={[
-                  { value: 'regular', label: t('leaves.regular') },
-                  { value: 'accrual', label: t('leaves.accrual') },
-                ]}
-              />
-              {form.allocation_type === 'accrual' ? (
-                <Select
-                  label={t('leaves.accrualPlan')}
-                  value={form.accrual_plan_id}
-                  onChange={(e) => setForm({ ...form, accrual_plan_id: e.target.value })}
-                  options={[
-                    { value: '', label: '-' },
-                    ...plans.map((p) => ({ value: p.id, label: p.name })),
-                  ]}
-                />
-              ) : (
-                <Input
-                  type="number"
-                  label={t('leaves.numberOfDays')}
-                  value={form.number_of_days}
-                  onChange={(e) => setForm({ ...form, number_of_days: e.target.value })}
-                />
-              )}
-              <Input
-                type="date"
-                label={t('leaves.startDate')}
-                value={form.start_date}
-                onChange={(e) => setForm({ ...form, start_date: e.target.value })}
-              />
-              <Input
-                label={t('settings.groupDescription')}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              />
-            </>
-          )}
-          {error && (
-            <div className="p-3 rounded-lg bg-danger/10 text-danger text-sm">{error}</div>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setRequestOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              onClick={submitRequest}
-              loading={submitting}
-              disabled={
-                requestableTypes.length === 0 ||
-                !form.leave_type_id ||
-                (form.allocation_type === 'accrual' && !form.accrual_plan_id)
-              }
-            >
-              {t('common.submit')}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <ListView
+        records={records}
+        loading={loading}
+        emptyMessage={t('leaves.emptyAllocations')}
+        getRowId={(a) => a.id}
+        onRowClick={(a) => router.push(`/leaves/allocations/${a.id}`)}
+        groupBy={groupBy}
+        getGroupValue={(a, key) => {
+          if (key === 'leave_type') return a.leave_type_name || '—';
+          if (key === 'type') return a.allocation_type;
+          return a.status;
+        }}
+        getGroupLabel={(value, key) => {
+          if (key === 'status') return statusLabel(value, t);
+          if (key === 'type') {
+            return value === 'accrual' ? t('leaves.accrual') : t('leaves.regular');
+          }
+          return value;
+        }}
+        columns={[
+          ...(isAdmin
+            ? [
+                {
+                  key: 'employee_name',
+                  header: t('employees.fullName'),
+                  className: 'font-medium',
+                },
+              ]
+            : []),
+          { key: 'leave_type_name', header: t('leaves.leaveType') },
+          {
+            key: 'allocation_type',
+            header: t('leaves.allocationType'),
+            render: (a: LeaveAllocation) =>
+              a.allocation_type === 'accrual'
+                ? `${t('leaves.accrual')}${a.accrual_plan_name ? ` · ${a.accrual_plan_name}` : ''}`
+                : `${t('leaves.regular')} (${a.number_of_days})`,
+          },
+          { key: 'start_date', header: t('leaves.startDate') },
+          {
+            key: 'status',
+            header: t('common.status'),
+            render: (a: LeaveAllocation) => (
+              <Badge variant={statusVariant(a.status)} size="sm">
+                {statusLabel(a.status, t)}
+              </Badge>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

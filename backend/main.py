@@ -364,7 +364,24 @@ def _serialize_user(user: User) -> Dict[str, Any]:
         "is_active": bool(user.is_active),
         "is_activated": bool(user.is_activated),
         "is_superuser": bool(getattr(user, "is_superuser", False)),
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "updated_at": user.updated_at.isoformat() if user.updated_at else None,
     }
+
+
+def _serialize_user_detail(user: User, db: Session) -> Dict[str, Any]:
+    data = _serialize_user(user)
+    emp = db.query(Employee).filter(Employee.user_id == user.id).first()
+    groups = (
+        db.query(AccessGroup)
+        .join(AccessGroupUser, AccessGroupUser.group_id == AccessGroup.id)
+        .filter(AccessGroupUser.user_id == user.id)
+        .order_by(AccessGroup.name)
+        .all()
+    )
+    data["employee"] = _serialize_employee(emp) if emp else None
+    data["access_groups"] = [{"id": g.id, "name": g.name} for g in groups]
+    return data
 
 
 def _serialize_employee(emp: Employee) -> Dict[str, Any]:
@@ -455,6 +472,13 @@ def _serialize_milestone(m: AccrualMilestone) -> Dict[str, Any]:
     }
 
 
+def _normalize_seniority_from(raw: Any) -> str:
+    value = str(raw or "allocation_date").strip().lower()
+    if value in ("hire_date", "join_date"):
+        return "hire_date"
+    return "allocation_date"
+
+
 def _milestone_create_kwargs(plan_id: str, ms: dict, idx: int) -> Dict[str, Any]:
     return {
         "id": generate_id("am_"),
@@ -489,6 +513,7 @@ def _serialize_accrual_plan(plan: AccrualPlan) -> Dict[str, Any]:
         "carry_over_time": plan.carry_over_time or "start_of_year",
         "carry_over_month": plan.carry_over_month,
         "carry_over_day": plan.carry_over_day,
+        "seniority_from": getattr(plan, "seniority_from", None) or "allocation_date",
         "is_active": bool(plan.is_active),
         "milestones": [_serialize_milestone(m) for m in (plan.milestones or [])],
         "milestone_count": len(plan.milestones or []),
@@ -1310,6 +1335,18 @@ async def create_user(
     return {"success": True, "user": _serialize_user(user)}
 
 
+@app.get("/api/users/{user_id}")
+async def get_user(
+    user_id: str,
+    _user: User = Depends(require_menu("settings.users")),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"user": _serialize_user_detail(user, db)}
+
+
 @app.patch("/api/users/{user_id}")
 async def update_user(
     user_id: str,
@@ -1353,7 +1390,57 @@ async def update_user(
     user.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(user)
-    return {"success": True, "user": _serialize_user(user)}
+    return {"success": True, "user": _serialize_user_detail(user, db)}
+
+
+@app.post("/api/users/{user_id}/set-password")
+async def admin_set_user_password(
+    user_id: str,
+    data: dict = Body(...),
+    _actor: User = Depends(require_menu("settings.users")),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    password = (data.get("password") or "").strip()
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    user.password = password
+    user.is_activated = True
+    user.otp_expires_at = None
+    user.password_reset_token = None
+    user.password_reset_expires_at = None
+    user.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(user)
+    return {
+        "success": True,
+        "message": "Password set. This user can now log in with the new password.",
+        "user": _serialize_user_detail(user, db),
+    }
+
+
+@app.post("/api/users/{user_id}/send-password-link")
+async def send_user_password_link(
+    user_id: str,
+    _actor: User = Depends(require_menu("settings.users")),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    token = generate_reset_token()
+    user.password_reset_token = token
+    user.password_reset_expires_at = datetime.utcnow() + timedelta(hours=24)
+    user.updated_at = datetime.utcnow()
+    db.commit()
+    send_password_reset_email(email=user.email, name=user.name, reset_token=token)
+    return {
+        "success": True,
+        "message": "Password link sent to the user's email.",
+        "user": _serialize_user_detail(user, db),
+    }
 
 
 # =============================================================================
@@ -1651,6 +1738,18 @@ async def list_leave_types(
     return {"leave_types": [_serialize_leave_type(t) for t in types]}
 
 
+@app.get("/api/leaves/types/{type_id}")
+async def get_leave_type(
+    type_id: str,
+    _current: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    lt = db.query(LeaveType).filter(LeaveType.id == type_id).first()
+    if not lt:
+        raise HTTPException(status_code=404, detail="Leave type not found")
+    return {"leave_type": _serialize_leave_type(lt)}
+
+
 @app.post("/api/leaves/types")
 async def create_leave_type(
     data: dict = Body(...),
@@ -1763,6 +1862,18 @@ async def list_public_holidays(
         )
     rows = q.order_by(PublicHoliday.date.asc()).all()
     return {"public_holidays": [_serialize_public_holiday(h) for h in rows]}
+
+
+@app.get("/api/leaves/public-holidays/{holiday_id}")
+async def get_public_holiday(
+    holiday_id: str,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    holiday = db.query(PublicHoliday).filter(PublicHoliday.id == holiday_id).first()
+    if not holiday:
+        raise HTTPException(status_code=404, detail="Public holiday not found")
+    return {"public_holiday": _serialize_public_holiday(holiday)}
 
 
 @app.post("/api/leaves/public-holidays")
@@ -1885,6 +1996,7 @@ async def create_accrual_plan(
         carry_over_time=data.get("carry_over_time") or "start_of_year",
         carry_over_month=data.get("carry_over_month"),
         carry_over_day=data.get("carry_over_day"),
+        seniority_from=_normalize_seniority_from(data.get("seniority_from")),
         is_active=data.get("is_active", True),
     )
     db.add(plan)
@@ -1929,10 +2041,14 @@ async def update_accrual_plan(
         "carry_over_time",
         "carry_over_month",
         "carry_over_day",
+        "seniority_from",
         "is_active",
     ):
         if field in data:
-            setattr(plan, field, data[field])
+            value = data[field]
+            if field == "seniority_from":
+                value = _normalize_seniority_from(value)
+            setattr(plan, field, value)
 
     if "milestones" in data:
         db.query(AccrualMilestone).filter(AccrualMilestone.plan_id == plan.id).delete()
@@ -2453,6 +2569,68 @@ def _deduct_leave_balance(
     balance.updated_at = datetime.utcnow()
 
 
+@app.get("/api/leaves/requests/preview")
+async def preview_leave_request_days(
+    leave_type_id: str = Query(...),
+    from_date: str = Query(...),
+    to_date: Optional[str] = Query(None),
+    employee_id: Optional[str] = Query(None),
+    half_day_period: Optional[str] = Query(None),
+    start_time: Optional[str] = Query(None),
+    end_time: Optional[str] = Query(None),
+    current: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Compute requested days without creating a request (working-day calendar)."""
+    current_emp = _employee_for_user(db, current)
+    target = current_emp
+    if employee_id:
+        found = db.query(Employee).filter(Employee.id == employee_id).first()
+        if not found:
+            raise HTTPException(status_code=404, detail="Employee not found")
+        if not _can_create_leave_for_employee(current, current_emp, found):
+            raise HTTPException(status_code=403, detail="Not allowed to preview for this employee")
+        target = found
+    if not target:
+        raise HTTPException(status_code=404, detail="Employee record not found")
+
+    parsed_from = _parse_date(from_date)
+    parsed_to = _parse_date(to_date) if to_date else parsed_from
+    if not parsed_from:
+        raise HTTPException(status_code=400, detail="from_date is required")
+    lt = db.query(LeaveType).filter(LeaveType.id == leave_type_id).first()
+    if not lt:
+        raise HTTPException(status_code=404, detail="Leave type not found")
+    duration_type = (getattr(lt, "duration_type", None) or "day").strip().lower()
+    if duration_type in ("half_day", "hours"):
+        parsed_to = parsed_from
+    if parsed_to is None:
+        parsed_to = parsed_from
+    try:
+        start = parse_time(start_time)
+        end = parse_time(end_time)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    days = _compute_request_days(
+        db,
+        target.id,
+        lt,
+        parsed_from,
+        parsed_to,
+        duration_type=duration_type,
+        half_day_period=half_day_period,
+        start_time=start,
+        end_time=end,
+    )
+    return {
+        "days": days,
+        "duration_type": duration_type,
+        "employee_id": target.id,
+        "employee_name": target.full_name,
+        "department_name": target.department.name_en if target.department else None,
+    }
+
+
 @app.get("/api/leaves/requests/{lr_id}")
 async def get_leave_request(
     lr_id: str,
@@ -2494,6 +2672,16 @@ def _compute_request_days(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _can_create_leave_for_employee(
+    current: User, emp: Optional[Employee], target: Employee
+) -> bool:
+    if getattr(current, "is_superuser", False) or current.role in ("admin", "manager"):
+        return True
+    if is_officer(current):
+        return True
+    return emp is not None and emp.id == target.id
 
 
 def _resolve_leave_attachment(
@@ -2549,7 +2737,19 @@ async def create_leave_request(
     current: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    emp = _employee_for_user(db, current)
+    current_emp = _employee_for_user(db, current)
+    emp = current_emp
+    requested_emp_id = (data.get("employee_id") or "").strip() or None
+    if requested_emp_id:
+        target = db.query(Employee).filter(Employee.id == requested_emp_id).first()
+        if not target:
+            raise HTTPException(status_code=404, detail="Employee not found")
+        if not _can_create_leave_for_employee(current, current_emp, target):
+            raise HTTPException(
+                status_code=403,
+                detail="Not allowed to create a request for this employee",
+            )
+        emp = target
     if not emp:
         raise HTTPException(status_code=404, detail="Employee record not found")
 
@@ -3451,6 +3651,7 @@ def _ensure_schema_patches() -> None:
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_day_2 INTEGER",
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_month INTEGER",
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_month_2 INTEGER",
+        "ALTER TABLE accrual_plans ADD COLUMN IF NOT EXISTS seniority_from VARCHAR(30) DEFAULT 'allocation_date'",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS approval_stage VARCHAR(40)",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS first_approver_id VARCHAR(50)",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS second_approver_id VARCHAR(50)",

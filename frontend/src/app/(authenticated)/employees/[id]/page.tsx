@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import { api, Employee, ServerNotRespondingError } from '@/lib/api';
+import { api, Employee, LeaveBalance, ServerNotRespondingError } from '@/lib/api';
 import {
   Badge,
   Breadcrumb,
   Button,
   Card,
+  FormActionPanel,
+  Input,
   LoadingSpinner,
 } from '@/components/ui';
 import { EmployeeForm } from '../EmployeeForm';
@@ -20,12 +22,18 @@ export default function EmployeeDetailPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const user = useAppSelector((state) => state.auth.user);
-  const isAdmin = user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin =
+    user?.role === 'admin' ||
+    user?.role === 'manager' ||
+    Boolean(user?.is_superuser);
 
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [balanceYear, setBalanceYear] = useState(String(new Date().getFullYear()));
+  const [balances, setBalances] = useState<LeaveBalance[]>([]);
+  const [balancesLoading, setBalancesLoading] = useState(false);
 
   const load = useCallback(async () => {
     if (!params?.id) return;
@@ -47,6 +55,32 @@ export default function EmployeeDetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const loadBalances = useCallback(async () => {
+    if (!isAdmin || !params?.id) return;
+    const year = Number(balanceYear);
+    if (!Number.isFinite(year) || year < 1900) return;
+    setBalancesLoading(true);
+    try {
+      const res = await api.listLeaveBalances({
+        employee_id: params.id,
+        year,
+      });
+      setBalances(res.balances);
+    } catch (err) {
+      if (err instanceof ServerNotRespondingError) {
+        router.push('/server-error');
+        return;
+      }
+      setBalances([]);
+    } finally {
+      setBalancesLoading(false);
+    }
+  }, [balanceYear, isAdmin, params?.id, router]);
+
+  useEffect(() => {
+    loadBalances();
+  }, [loadBalances]);
 
   if (loading) return <LoadingSpinner />;
   if (notFound || !employee) {
@@ -92,6 +126,7 @@ export default function EmployeeDetailPage() {
           </Badge>
         </div>
         <div className="flex gap-2">
+          <FormActionPanel />
           <Link href="/employees">
             <Button variant="secondary">{t('common.back')}</Button>
           </Link>
@@ -159,8 +194,69 @@ export default function EmployeeDetailPage() {
           </div>
         </Card>
       )}
+
+      {isAdmin && (
+        <Card>
+          <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
+            <h3 className="text-lg font-semibold text-foreground">
+              {t('leaves.balances')}
+            </h3>
+            <div className="w-28">
+              <Input
+                type="number"
+                label={t('leaves.year')}
+                value={balanceYear}
+                onChange={(e) => setBalanceYear(e.target.value)}
+              />
+            </div>
+          </div>
+          {balancesLoading ? (
+            <LoadingSpinner />
+          ) : balances.length === 0 ? (
+            <p className="text-sm text-foreground-muted">{t('leaves.emptyReports')}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-card-border text-foreground-muted">
+                    <th className="p-2 text-start">{t('leaves.leaveType')}</th>
+                    <th className="p-2 text-start">{t('leaves.entitled')}</th>
+                    <th className="p-2 text-start">{t('leaves.allocated')}</th>
+                    <th className="p-2 text-start">{t('leaves.accrued')}</th>
+                    <th className="p-2 text-start">{t('leaves.carriedOver')}</th>
+                    <th className="p-2 text-start">{t('leaves.taken')}</th>
+                    <th className="p-2 text-start">{t('leaves.remaining')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {balances.map((b) => (
+                    <tr
+                      key={b.leave_type_id}
+                      className="border-b border-card-border last:border-b-0"
+                    >
+                      <td className="p-2 font-medium">{b.leave_type_name}</td>
+                      <td className="p-2 font-mono">{fmtDays(b.entitled)}</td>
+                      <td className="p-2 font-mono">{fmtDays(b.allocated ?? 0)}</td>
+                      <td className="p-2 font-mono">{fmtDays(b.accrued ?? 0)}</td>
+                      <td className="p-2 font-mono">{fmtDays(b.carried_over ?? 0)}</td>
+                      <td className="p-2 font-mono">{fmtDays(b.taken)}</td>
+                      <td className="p-2 font-mono text-primary font-semibold">
+                        {fmtDays(b.remaining)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   );
+}
+
+function fmtDays(n: number): string {
+  return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 function Field({ label, value }: { label: string; value: string }) {

@@ -5,11 +5,12 @@ import { SelectHTMLAttributes, forwardRef } from 'react';
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
   error?: string;
+  helperText?: string;
   options: Array<{ value: string; label: string }>;
 }
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
-  ({ label, error, options, className = '', id, ...props }, ref) => {
+  ({ label, error, helperText, options, className = '', id, ...props }, ref) => {
     const selectId = id || label?.toLowerCase().replace(/\s+/g, '-');
 
     return (
@@ -44,6 +45,9 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           ))}
         </select>
         {error && <p className="mt-1.5 text-sm text-danger">{error}</p>}
+        {helperText && !error && (
+          <p className="mt-1.5 text-sm text-foreground-muted">{helperText}</p>
+        )}
       </div>
     );
   },

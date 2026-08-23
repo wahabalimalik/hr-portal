@@ -134,6 +134,7 @@ def apply_schema_patches() -> None:
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_day_2 INTEGER",
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_month INTEGER",
         "ALTER TABLE accrual_milestones ADD COLUMN IF NOT EXISTS frequency_month_2 INTEGER",
+        "ALTER TABLE accrual_plans ADD COLUMN IF NOT EXISTS seniority_from VARCHAR(30) DEFAULT 'allocation_date'",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS approval_stage VARCHAR(40)",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS first_approver_id VARCHAR(50)",
         "ALTER TABLE leave_allocations ADD COLUMN IF NOT EXISTS second_approver_id VARCHAR(50)",

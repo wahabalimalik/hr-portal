@@ -10,6 +10,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  FormActionPanel,
   LoadingSpinner,
 } from '@/components/ui';
 
@@ -111,9 +112,12 @@ export default function LeaveDetailPage() {
             </Badge>
           )}
         </div>
-        <Link href="/leaves">
-          <Button variant="secondary">{t('common.back')}</Button>
-        </Link>
+        <div className="flex items-center gap-2">
+          <FormActionPanel />
+          <Link href="/leaves">
+            <Button variant="secondary">{t('common.back')}</Button>
+          </Link>
+        </div>
       </div>
 
       <Card>

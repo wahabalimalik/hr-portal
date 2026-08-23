@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { applyListControls, uniqueOptions, useListControls } from '@/lib/listControls';
 import { api, LeaveBalance, LeaveRequest, ServerNotRespondingError } from '@/lib/api';
-import { Badge, Button, Card, Input, LoadingSpinner } from '@/components/ui';
+import { Badge, Card, ControlPanel, Input, ListView } from '@/components/ui';
 
 const statusVariant: Record<
   string,
@@ -29,6 +29,7 @@ export default function LeavesPage() {
   const router = useRouter();
   const user = useAppSelector((state) => state.auth.user);
   const isAdmin = user?.role === 'admin' || user?.role === 'manager';
+  const { search, setSearch, filters, setFilter, groupBy, setGroupBy } = useListControls();
 
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
@@ -114,23 +115,58 @@ export default function LeavesPage() {
     };
   }, [asOf, leaveTypeIds, router]);
 
+  const records = useMemo(
+    () =>
+      applyListControls(requests, {
+        search,
+        getSearchText: (r) =>
+          `${r.employee_name} ${r.leave_type_name} ${r.status} ${r.from_date} ${r.to_date}`,
+        filters,
+        getFilterValue: (r, key) => {
+          if (key === 'status') return r.status;
+          if (key === 'leave_type') return r.leave_type_name;
+          return '';
+        },
+      }),
+    [filters, requests, search],
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold text-foreground">
-          {isAdmin ? t('leaves.allLeaves') : t('leaves.myLeaves')}
-        </h1>
-        <Link href="/leaves/new">
-          <Button>{t('leaves.requestLeave')}</Button>
-        </Link>
-      </div>
+      <ControlPanel
+        title={isAdmin ? t('leaves.allLeaves') : t('leaves.myLeaves')}
+        createHref="/leaves/new"
+        search={search}
+        onSearchChange={setSearch}
+        filters={[
+          {
+            key: 'status',
+            label: t('leaves.status'),
+            options: uniqueOptions(requests, (r) => r.status, (v) =>
+              t(`leaves.${v}` as never),
+            ),
+          },
+          {
+            key: 'leave_type',
+            label: t('leaves.leaveType'),
+            options: uniqueOptions(requests, (r) => r.leave_type_name),
+          },
+        ]}
+        activeFilters={filters}
+        onFilterChange={setFilter}
+        groupByOptions={[
+          { value: 'status', label: t('leaves.status') },
+          { value: 'leave_type', label: t('leaves.leaveType') },
+          ...(isAdmin ? [{ value: 'employee', label: t('employees.fullName') }] : []),
+        ]}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+      />
 
       {balances.length > 0 && (
         <Card>
           <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
-            <h3 className="text-lg font-semibold text-foreground">
-              {t('leaves.balances')}
-            </h3>
+            <h3 className="text-lg font-semibold text-foreground">{t('leaves.balances')}</h3>
             <div className="w-full sm:w-56">
               <Input
                 type="date"
@@ -149,9 +185,7 @@ export default function LeavesPage() {
                   key={b.leave_type_id}
                   className="p-3 rounded-lg bg-background-secondary border border-card-border"
                 >
-                  <div className="text-sm font-medium text-foreground">
-                    {b.leave_type_name}
-                  </div>
+                  <div className="text-sm font-medium text-foreground">{b.leave_type_name}</div>
                   <div className="mt-2 grid grid-cols-2 gap-1 text-xs text-foreground-muted">
                     <span>
                       {t('leaves.allocated')}: {b.allocated ?? 0}
@@ -193,52 +227,46 @@ export default function LeavesPage() {
         </Card>
       )}
 
-      {loading ? (
-        <LoadingSpinner />
-      ) : requests.length === 0 ? (
-        <Card>
-          <p className="text-foreground-muted">{t('leaves.empty')}</p>
-        </Card>
-      ) : (
-        <Card padding="none">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-card-border text-foreground-muted">
-                  {isAdmin && (
-                    <th className="p-3 text-start">{t('employees.fullName')}</th>
-                  )}
-                  <th className="p-3 text-start">{t('leaves.leaveType')}</th>
-                  <th className="p-3 text-start">{t('leaves.fromDate')}</th>
-                  <th className="p-3 text-start">{t('leaves.toDate')}</th>
-                  <th className="p-3 text-start">{t('leaves.days')}</th>
-                  <th className="p-3 text-start">{t('leaves.status')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {requests.map((r) => (
-                  <tr
-                    key={r.id}
-                    onClick={() => router.push(`/leaves/${r.id}`)}
-                    className="border-b border-card-border last:border-b-0 cursor-pointer hover:bg-background-secondary transition-colors"
-                  >
-                    {isAdmin && <td className="p-3 font-medium">{r.employee_name}</td>}
-                    <td className="p-3">{r.leave_type_name}</td>
-                    <td className="p-3">{r.from_date}</td>
-                    <td className="p-3">{r.to_date}</td>
-                    <td className="p-3 font-mono">{r.days}</td>
-                    <td className="p-3">
-                      <Badge variant={statusVariant[r.status] || 'default'} size="sm">
-                        {t(`leaves.${r.status}` as never)}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      <ListView
+        records={records}
+        loading={loading}
+        emptyMessage={t('leaves.empty')}
+        getRowId={(r) => r.id}
+        onRowClick={(r) => router.push(`/leaves/${r.id}`)}
+        groupBy={groupBy}
+        getGroupValue={(r, key) => {
+          if (key === 'leave_type') return r.leave_type_name;
+          if (key === 'employee') return r.employee_name;
+          return r.status;
+        }}
+        getGroupLabel={(value, key) =>
+          key === 'status' ? t(`leaves.${value}` as never) : value
+        }
+        columns={[
+          ...(isAdmin
+            ? [
+                {
+                  key: 'employee_name',
+                  header: t('employees.fullName'),
+                  className: 'font-medium',
+                },
+              ]
+            : []),
+          { key: 'leave_type_name', header: t('leaves.leaveType') },
+          { key: 'from_date', header: t('leaves.fromDate') },
+          { key: 'to_date', header: t('leaves.toDate') },
+          { key: 'days', header: t('leaves.days'), className: 'font-mono' },
+          {
+            key: 'status',
+            header: t('leaves.status'),
+            render: (r: LeaveRequest) => (
+              <Badge variant={statusVariant[r.status] || 'default'} size="sm">
+                {t(`leaves.${r.status}` as never)}
+              </Badge>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

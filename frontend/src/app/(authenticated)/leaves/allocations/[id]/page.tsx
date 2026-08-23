@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { LeaveAllocation, ServerNotRespondingError, api } from '@/lib/api';
-import { Breadcrumb, Button, Card, LoadingSpinner } from '@/components/ui';
+import { Breadcrumb, Button, Card, FormActionPanel, LoadingSpinner } from '@/components/ui';
 import { AllocationForm } from '../AllocationForm';
 
 export default function AllocationFormPage() {
@@ -63,9 +63,12 @@ export default function AllocationFormPage() {
         <h1 className="text-2xl font-bold text-foreground">
           {allocation.name || t('leaves.editAllocation')}
         </h1>
-        <Link href="/leaves/allocations">
-          <Button variant="secondary">{t('common.back')}</Button>
-        </Link>
+        <div className="flex items-center gap-2">
+          <FormActionPanel />
+          <Link href="/leaves/allocations">
+            <Button variant="secondary">{t('common.back')}</Button>
+          </Link>
+        </div>
       </div>
       <AllocationForm
         mode="edit"

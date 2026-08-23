@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { AccrualPlan, ServerNotRespondingError, api } from '@/lib/api';
-import { Breadcrumb, Button, Card, LoadingSpinner } from '@/components/ui';
+import { Breadcrumb, Button, Card, FormActionPanel, LoadingSpinner } from '@/components/ui';
 import { AccrualPlanForm } from '../AccrualPlanForm';
 
 export default function AccrualPlanFormPage() {
@@ -61,9 +61,12 @@ export default function AccrualPlanFormPage() {
       />
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h1 className="text-2xl font-bold text-foreground">{t('leaves.editPlan')}</h1>
-        <Link href="/leaves/accrual-plans">
-          <Button variant="secondary">{t('common.back')}</Button>
-        </Link>
+        <div className="flex items-center gap-2">
+          <FormActionPanel />
+          <Link href="/leaves/accrual-plans">
+            <Button variant="secondary">{t('common.back')}</Button>
+          </Link>
+        </div>
       </div>
       <AccrualPlanForm mode="edit" plan={plan} />
     </div>

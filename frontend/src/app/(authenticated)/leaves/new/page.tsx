@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import { api, LeaveType, ServerNotRespondingError } from '@/lib/api';
+import { api, Employee, LeaveType, ServerNotRespondingError } from '@/lib/api';
 import {
   Breadcrumb,
   Button,
@@ -17,10 +18,17 @@ import {
 export default function NewLeaveRequestPage() {
   const { t } = useTranslation();
   const router = useRouter();
+  const user = useAppSelector((state) => state.auth.user);
+  const canSelectEmployee =
+    user?.role === 'admin' ||
+    user?.role === 'manager' ||
+    Boolean(user?.is_superuser);
 
   const [types, setTypes] = useState<LeaveType[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({
+    employee_id: '',
     leave_type_id: '',
     from_date: '',
     to_date: '',
@@ -32,29 +40,95 @@ export default function NewLeaveRequestPage() {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [previewDays, setPreviewDays] = useState<number | null>(null);
+  const [previewError, setPreviewError] = useState('');
 
   const selectedType = useMemo(
     () => types.find((tp) => tp.id === form.leave_type_id) || null,
     [types, form.leave_type_id],
   );
+  const selectedEmployee = useMemo(
+    () => employees.find((e) => e.id === form.employee_id) || null,
+    [employees, form.employee_id],
+  );
   const durationType = (selectedType?.duration_type || 'day').toLowerCase();
   const requiresDocument = Boolean(selectedType?.require_supporting_document);
 
   useEffect(() => {
-    api
-      .listLeaveTypes(true)
-      .then((res) => setTypes(res.leave_types.filter((tp) => tp.is_active !== false)))
-      .catch((err) => {
+    const load = async () => {
+      try {
+        const typeRes = await api.listLeaveTypes(true);
+        setTypes(typeRes.leave_types.filter((tp) => tp.is_active !== false));
+        if (canSelectEmployee) {
+          const empRes = await api.listEmployees({ status: 'active', limit: 200 });
+          setEmployees(empRes.employees);
+        }
+      } catch (err) {
         if (err instanceof ServerNotRespondingError) router.push('/server-error');
-      })
-      .finally(() => setLoading(false));
-  }, [router]);
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, [canSelectEmployee, router]);
+
+  useEffect(() => {
+    if (!form.leave_type_id || !form.from_date) {
+      setPreviewDays(null);
+      setPreviewError('');
+      return;
+    }
+    if (durationType === 'day' && !form.to_date) {
+      setPreviewDays(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.previewLeaveRequest({
+          leave_type_id: form.leave_type_id,
+          from_date: form.from_date,
+          to_date: durationType === 'day' ? form.to_date || form.from_date : form.from_date,
+          employee_id: canSelectEmployee ? form.employee_id || undefined : undefined,
+          half_day_period: durationType === 'half_day' ? form.half_day_period : undefined,
+          start_time: durationType === 'hours' ? form.start_time : undefined,
+          end_time: durationType === 'hours' ? form.end_time : undefined,
+        });
+        if (cancelled) return;
+        setPreviewDays(res.days);
+        setPreviewError('');
+      } catch (err) {
+        if (cancelled) return;
+        setPreviewDays(null);
+        setPreviewError(err instanceof Error ? err.message : String(err));
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    canSelectEmployee,
+    durationType,
+    form.employee_id,
+    form.end_time,
+    form.from_date,
+    form.half_day_period,
+    form.leave_type_id,
+    form.start_time,
+    form.to_date,
+  ]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError('');
     try {
+      if (canSelectEmployee && !form.employee_id) {
+        setError(t('leaves.employeeRequired'));
+        setSubmitting(false);
+        return;
+      }
       if (requiresDocument && !attachment) {
         setError(t('leaves.supportingDocumentRequired'));
         setSubmitting(false);
@@ -67,6 +141,7 @@ export default function NewLeaveRequestPage() {
           title: attachment.name,
           document_type: 'other',
           notes: 'Leave supporting document',
+          employee_id: canSelectEmployee ? form.employee_id || undefined : undefined,
         });
         documentId = uploaded.document.id;
       }
@@ -79,12 +154,14 @@ export default function NewLeaveRequestPage() {
         start_time?: string;
         end_time?: string;
         document_id?: string;
+        employee_id?: string;
       } = {
         leave_type_id: form.leave_type_id,
         from_date: form.from_date,
         to_date: durationType === 'day' ? form.to_date || form.from_date : form.from_date,
         reason: form.reason || undefined,
         document_id: documentId,
+        employee_id: canSelectEmployee ? form.employee_id || undefined : undefined,
       };
       if (durationType === 'half_day') {
         payload.half_day_period = form.half_day_period;
@@ -127,6 +204,30 @@ export default function NewLeaveRequestPage() {
       <form onSubmit={submit} className="space-y-6">
         <Card>
           <div className="space-y-4">
+            {canSelectEmployee && (
+              <>
+                <Select
+                  label={t('leaves.employee')}
+                  value={form.employee_id}
+                  onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+                  options={[
+                    { value: '', label: '-' },
+                    ...employees.map((emp) => ({
+                      value: emp.id,
+                      label: `${emp.full_name} (${emp.employee_code})`,
+                    })),
+                  ]}
+                  required
+                />
+                <Input
+                  label={t('employees.department')}
+                  value={selectedEmployee?.department_name || '-'}
+                  readOnly
+                  disabled
+                />
+              </>
+            )}
+
             <Select
               label={t('leaves.leaveType')}
               value={form.leave_type_id}
@@ -216,6 +317,18 @@ export default function NewLeaveRequestPage() {
               <p className="text-xs text-foreground-muted">{t('leaves.selectTypeFirst')}</p>
             )}
 
+            <Input
+              label={t('leaves.requestedDays')}
+              value={
+                previewDays == null
+                  ? previewError || '-'
+                  : String(previewDays)
+              }
+              readOnly
+              disabled
+              helperText={t('leaves.requestedDaysHint')}
+            />
+
             <div>
               <label className="block text-sm font-medium text-foreground mb-1.5">
                 {t('leaves.reason')}
@@ -261,7 +374,11 @@ export default function NewLeaveRequestPage() {
           >
             {t('common.cancel')}
           </Button>
-          <Button type="submit" loading={submitting} disabled={!form.leave_type_id}>
+          <Button
+            type="submit"
+            loading={submitting}
+            disabled={!form.leave_type_id || (canSelectEmployee && !form.employee_id)}
+          >
             {t('common.submit')}
           </Button>
         </div>

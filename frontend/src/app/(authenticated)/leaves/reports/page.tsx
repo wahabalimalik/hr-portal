@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { applyListControls, useListControls } from '@/lib/listControls';
 import { api, LeaveBalance, ServerNotRespondingError } from '@/lib/api';
-import { Card, Input, LoadingSpinner, Pagination } from '@/components/ui';
+import { Card, ControlPanel, Input, LoadingSpinner, Pagination } from '@/components/ui';
 
 type TabKey = 'by-employee' | 'by-type' | 'balance';
 
@@ -50,6 +51,7 @@ export default function LeaveReportsPage() {
   const isAdmin =
     user?.role === 'admin' || user?.role === 'manager' || Boolean(user?.is_superuser);
 
+  const { search, setSearch } = useListControls();
   const [tab, setTab] = useState<TabKey>('by-employee');
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [page, setPage] = useState(1);
@@ -112,6 +114,30 @@ export default function LeaveReportsPage() {
   }, [load]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const filteredEmployees = useMemo(
+    () =>
+      applyListControls(employeeRows, {
+        search,
+        getSearchText: (r) => r.employee_name || r.employee_id,
+      }),
+    [employeeRows, search],
+  );
+  const filteredTypes = useMemo(
+    () =>
+      applyListControls(typeRows, {
+        search,
+        getSearchText: (r) => r.leave_type_name || r.leave_type_id,
+      }),
+    [search, typeRows],
+  );
+  const filteredBalances = useMemo(
+    () =>
+      applyListControls(balanceRows, {
+        search,
+        getSearchText: (r) => `${r.employee_name || ''} ${r.leave_type_name}`,
+      }),
+    [balanceRows, search],
+  );
 
   const tabs: { key: TabKey; label: string }[] = [
     { key: 'by-employee', label: t('leaves.reportByEmployee') },
@@ -125,23 +151,26 @@ export default function LeaveReportsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{t('leaves.reportsTitle')}</h1>
-          <p className="text-sm text-foreground-muted mt-1">{t('leaves.reportsDesc')}</p>
-        </div>
-        <div className="w-32">
-          <Input
-            type="number"
-            label={t('leaves.year')}
-            value={year}
-            onChange={(e) => {
-              setYear(e.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
-      </div>
+      <ControlPanel
+        title={t('leaves.reportsTitle')}
+        description={t('leaves.reportsDesc')}
+        canCreate={false}
+        extraActions={
+          <div className="w-28">
+            <Input
+              type="number"
+              value={year}
+              onChange={(e) => {
+                setYear(e.target.value);
+                setPage(1);
+              }}
+              placeholder={t('leaves.year')}
+            />
+          </div>
+        }
+        search={search}
+        onSearchChange={setSearch}
+      />
 
       <div className="flex flex-wrap gap-2 border-b border-card-border pb-2">
         {tabs.map((item) => (
@@ -182,14 +211,14 @@ export default function LeaveReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {employeeRows.length === 0 ? (
+                  {filteredEmployees.length === 0 ? (
                     <tr>
                       <td className="p-4 text-foreground-muted" colSpan={7}>
                         {t('leaves.emptyReports')}
                       </td>
                     </tr>
                   ) : (
-                    employeeRows.map((r) => (
+                    filteredEmployees.map((r) => (
                       <tr
                         key={r.employee_id}
                         className="border-b border-card-border last:border-b-0"
@@ -224,14 +253,14 @@ export default function LeaveReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {typeRows.length === 0 ? (
+                  {filteredTypes.length === 0 ? (
                     <tr>
                       <td className="p-4 text-foreground-muted" colSpan={7}>
                         {t('leaves.emptyReports')}
                       </td>
                     </tr>
                   ) : (
-                    typeRows.map((r) => (
+                    filteredTypes.map((r) => (
                       <tr
                         key={r.leave_type_id}
                         className="border-b border-card-border last:border-b-0"
@@ -269,14 +298,14 @@ export default function LeaveReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {balanceRows.length === 0 ? (
+                  {filteredBalances.length === 0 ? (
                     <tr>
                       <td className="p-4 text-foreground-muted" colSpan={8}>
                         {t('leaves.emptyReports')}
                       </td>
                     </tr>
                   ) : (
-                    balanceRows.map((r) => (
+                    filteredBalances.map((r) => (
                       <tr
                         key={`${r.employee_id}-${r.leave_type_id}`}
                         className="border-b border-card-border last:border-b-0"
