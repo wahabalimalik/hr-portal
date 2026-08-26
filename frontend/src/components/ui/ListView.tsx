@@ -34,6 +34,8 @@ export function ListView<T>({
   loading?: boolean;
   emptyMessage: string;
 }) {
+  const { t } = useTranslation();
+
   if (loading) return <LoadingSpinner />;
 
   if (records.length === 0) {
@@ -44,7 +46,6 @@ export function ListView<T>({
     );
   }
 
-  const { t } = useTranslation();
   const groups = buildGroups(records, groupBy, getGroupValue, getGroupLabel);
   const showDetail = Boolean(onRowClick);
   const visibleColumns = showDetail

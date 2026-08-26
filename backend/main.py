@@ -1320,10 +1320,12 @@ async def create_user(
         is_activated=False,
         is_superuser=is_superuser,
     )
-    emp.user_id = user.id
     try:
+        # Insert the user first. Setting emp.user_id before flush can make
+        # SQLAlchemy UPDATE employees first and trip employees_user_id_fkey.
         db.add(user)
         db.flush()
+        emp.user_id = user.id
         db.commit()
         db.refresh(user)
     except IntegrityError as exc:
